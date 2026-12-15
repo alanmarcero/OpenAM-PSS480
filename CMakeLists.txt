@@ -1,4 +1,4 @@
-# OpenPSS480 — Hardware-Level Yamaha PSS-480 / PSS-580 Emulator (VST3 / AU / LV2 / Standalone)
+# OpenAM-PSS480 — Hardware-Level Yamaha PSS-480 / PSS-580 Emulator (VST3 / AU / LV2 / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
@@ -67,9 +67,9 @@ if(PSS480_BUILD_PLUGIN)
     endif()
 
     juce_add_plugin(OpenPSS480
-        PRODUCT_NAME "OpenPSS480"
+        PRODUCT_NAME "OpenAM-PSS480"
         COMPANY_NAME "Alan Marcero"
-        BUNDLE_ID "com.alanmarcero.openpss480"
+        BUNDLE_ID "com.alanmarcero.openampss480"
         PLUGIN_MANUFACTURER_CODE Amrc
         PLUGIN_CODE P480
         FORMATS ${FORMATS}
@@ -81,7 +81,7 @@ if(PSS480_BUILD_PLUGIN)
         COPY_PLUGIN_AFTER_BUILD FALSE
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
-        LV2URI "https://github.com/alanmarcero/OpenPSS480"
+        LV2URI "https://github.com/alanmarcero/OpenAM-PSS480"
         MICROPHONE_PERMISSION_ENABLED FALSE)
 
     set(PSS480_PLUGIN_SOURCES

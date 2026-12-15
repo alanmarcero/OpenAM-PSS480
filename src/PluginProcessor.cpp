@@ -172,6 +172,8 @@ bool OpenPSS480AudioProcessor::loadSysExFile(const juce::File& file, juce::Strin
 bool OpenPSS480AudioProcessor::autoDiscoverAndLoadRoms() {
     std::vector<juce::File> searchDirs;
     searchDirs.push_back(juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                             .getChildFile("OpenAM-PSS480").getChildFile("ROMs"));
+    searchDirs.push_back(juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                              .getChildFile("OpenPSS480").getChildFile("ROMs"));
     searchDirs.push_back(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"));
     searchDirs.push_back(juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory());

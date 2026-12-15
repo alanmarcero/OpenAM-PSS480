@@ -418,7 +418,7 @@ void PSS480Panel::buildChassisCache() {
 
     g.setFont(makeFont(19.0f, true));
     g.setColour(kTextBright);
-    g.drawText("OPEN PSS-480", 45, 7, 165, 22, juce::Justification::centredLeft);
+    g.drawFittedText("OPENAM-PSS480", 45, 7, 175, 22, juce::Justification::centredLeft, 1);
 
     g.setFont(makeFont(8.8f, true));
     g.setColour(kAccentAmber);
