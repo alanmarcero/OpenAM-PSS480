@@ -19,6 +19,18 @@ int expectedMidiDataBytes(uint8_t status) {
     }
 }
 
+uint8_t normToPitchAdc7(float bipolarMinus1ToPlus1) {
+    const float clamped = std::clamp(bipolarMinus1ToPlus1, -1.0f, 1.0f);
+    const float span = (clamped < 0.0f) ? 64.0f : 63.0f;
+    return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(64.0f + clamped * span)), 0, 127));
+}
+
+int normToPitchBend14(float bipolarMinus1ToPlus1) {
+    const float clamped = std::clamp(bipolarMinus1ToPlus1, -1.0f, 1.0f);
+    const float span = (clamped < 0.0f) ? 8192.0f : 8191.0f;
+    return std::clamp(static_cast<int>(std::lround(8192.0f + clamped * span)), 0, 16383);
+}
+
 } // namespace
 
 juce::AudioProcessorValueTreeState::ParameterLayout OpenPSS480AudioProcessor::createParameterLayout() {
@@ -229,6 +241,16 @@ bool OpenPSS480AudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts
 
 void OpenPSS480AudioProcessor::enqueueCmd(PendingCmd cmd) {
     std::lock_guard<std::mutex> lock(cmdMutex_);
+    // Coalesce continuous zero-delay wheel drags so rapid UI motion never floods the 31,250-baud MIDI UART.
+    if (cmd.delaySamples <= 0 &&
+        (cmd.type == PendingCmd::Type::PitchWheel || cmd.type == PendingCmd::Type::ModWheel)) {
+        for (auto it = cmdQueue_.rbegin(); it != cmdQueue_.rend(); ++it) {
+            if (it->type == cmd.type && it->delaySamples <= 0) {
+                *it = std::move(cmd);
+                return;
+            }
+        }
+    }
     cmdQueue_.push_back(std::move(cmd));
 }
 
@@ -301,13 +323,10 @@ void OpenPSS480AudioProcessor::setPitchWheel(float bipolarMinus1ToPlus1) {
 
     // Drive both Gate Array ADC ($1810, 0..127 centered at 64) and YM3420 MIDI Pitch Bend (0xE0)
     // so pitch bend works in both local keyboard mode and MIDI sound-source mode.
-    const int adc7 = std::clamp(static_cast<int>(std::lround(64.0f + clamped * 63.0f)), 0, 127);
-    const int bend14 = std::clamp(static_cast<int>(std::lround(8192.0f + clamped * 8191.0f)), 0, 16383);
-
     PendingCmd cmd;
     cmd.type = PendingCmd::Type::PitchWheel;
-    cmd.a = adc7;
-    cmd.b = bend14;
+    cmd.a = static_cast<int>(normToPitchAdc7(clamped));
+    cmd.b = normToPitchBend14(clamped);
     enqueueCmd(std::move(cmd));
 }
 
@@ -412,7 +431,9 @@ void OpenPSS480AudioProcessor::resetHardware(bool factoryClear) {
     PendingCmd cmd;
     cmd.type = PendingCmd::Type::Reset;
     cmd.flag = factoryClear;
-    enqueueCmd(std::move(cmd));
+    std::lock_guard<std::mutex> lock(cmdMutex_);
+    cmdQueue_.clear();
+    cmdQueue_.push_back(std::move(cmd));
 }
 
 void OpenPSS480AudioProcessor::processPendingCommands(int numSamples) {
@@ -540,14 +561,17 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             if (msg.isNoteOn()) {
                 const int n = msg.getNoteNumber();
                 if (n >= 36 && n <= 84) uiActiveKeys_[n - 36].store(true);
-            } else if (msg.isNoteOff()) {
+            } else if (msg.isNoteOff(true)) {
                 const int n = msg.getNoteNumber();
                 if (n >= 36 && n <= 84) uiActiveKeys_[n - 36].store(false);
             } else if (msg.isPitchWheel()) {
-                const float norm = std::clamp((static_cast<float>(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f, -1.0f, 1.0f);
-                pitchWheelNorm_.store(norm);
-                const int adc7 = std::clamp(static_cast<int>(std::lround(64.0f + norm * 63.0f)), 0, 127);
-                board_.setPitchWheel(static_cast<uint8_t>(adc7));
+                const int pb14 = msg.getPitchWheelValue();
+                const float norm = (pb14 < 8192)
+                                       ? (static_cast<float>(pb14 - 8192) / 8192.0f)
+                                       : (static_cast<float>(pb14 - 8192) / 8191.0f);
+                const float clamped = std::clamp(norm, -1.0f, 1.0f);
+                pitchWheelNorm_.store(clamped);
+                board_.setPitchWheel(normToPitchAdc7(clamped));
             } else if (msg.isController() && msg.getControllerNumber() == 1) {
                 modWheelNorm_.store(std::clamp(static_cast<float>(msg.getControllerValue()) / 127.0f, 0.0f, 1.0f));
             } else if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
@@ -659,6 +683,7 @@ OpenPSS480AudioProcessor::Telemetry OpenPSS480AudioProcessor::getTelemetry() con
 
     std::lock_guard<std::mutex> lock(boardMutex_);
     t.latches = board_.displayLatches();
+    t.pitchWheelAdc = board_.pitchWheel();
     t.voiceNumber = board_.currentVoiceNumber();
     t.rhythmNumber = board_.currentRhythmNumber();
     t.tempoBpm = board_.currentTempoBpm();

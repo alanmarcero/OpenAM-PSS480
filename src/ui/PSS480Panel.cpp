@@ -95,6 +95,53 @@ inline const char* waveShortName(uint8_t w) {
     return kWaves[w & 3];
 }
 
+inline juce::String formatOpMul(uint8_t mul) {
+    if (mul == 0) return "x0.5";
+    return "x" + juce::String(static_cast<int>(mul));
+}
+
+// Active parameter selector code for ledLatchIdx == -6 (bit mask encodes which 7-seg param char lights this LED)
+enum ParamLedId : uint8_t {
+    kParamTempo = 0,
+    kParamAttack,
+    kParamDecay,
+    kParamSpectrum,
+    kParamWave,
+    kParamModul,
+    kParamLevel,
+    kParamTransp,
+    kParamTuning,
+    kParamMidiCh,
+    kParamMidiCtl
+};
+
+bool isParamLedActive(uint8_t latch6, bool pgmLoaded, uint8_t paramId) {
+    if (!pgmLoaded) return false;
+    const bool inParamEdit = (latch6 & 0x80) != 0;
+    if (!inParamEdit) {
+        return paramId == kParamTempo;
+    }
+    const char ch = decode7SegChar(latch6);
+    switch (paramId) {
+    case kParamAttack:   return ch == '0' || ch == '1';
+    case kParamDecay:    return ch == '2' || ch == '3';
+    case kParamSpectrum: return ch == '4' || ch == '5';
+    case kParamWave:     return ch == '6';
+    case kParamModul:    return ch == '7';
+    case kParamLevel:    return ch == '8';
+    case kParamTransp:   return ch == '9';
+    case kParamTuning:   return ch == 'A';
+    case kParamMidiCh:   return ch == 'C';
+    case kParamMidiCtl:  return ch == 'E';
+    default:             return false;
+    }
+}
+
+void drawSectionRule(juce::Graphics& g, float x, float y, float w, juce::Colour col) {
+    g.setColour(col.withAlpha(0.75f));
+    g.fillRect(x, y, w, 1.5f);
+}
+
 juce::String resolveSynthParamLabel(uint8_t latch6) {
     const char ch = decode7SegChar(latch6);
     if (ch >= '0' && ch <= '8') return "SYNTH " + juce::String(pss480::kSynthParamNames[ch - '0']);
@@ -219,22 +266,36 @@ void PSS480Panel::HardwareSliderLookAndFeel::drawLinearSlider(
 
     const auto r = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
                                           static_cast<float>(width), static_cast<float>(height));
-    const float trackY = r.getCentreY() + 2.5f;
-    const float trackX = r.getX() + 7.0f;
-    const float trackW = r.getWidth() - 14.0f;
+    const float trackY = r.getY() + 16.5f;
+    const float trackX = r.getX() + 10.0f;
+    const float trackW = r.getWidth() - 20.0f;
     const auto accent = slider.findColour(juce::Slider::thumbColourId);
 
-    // Fine 1988 Yamaha printed scale tick marks above the horizontal slide slot
-    constexpr int kTicks = 9;
-    for (int i = 0; i < kTicks; ++i) {
-        const float tx = trackX + trackW * (static_cast<float>(i) / static_cast<float>(kTicks - 1));
-        const bool major = (i == 0 || i == 4 || i == kTicks - 1);
-        g.setColour(major ? kSilkSilver.withAlpha(0.72f) : kSilkMuted.withAlpha(0.50f));
-        g.fillRect(tx - 0.5f, trackY - (major ? 10.5f : 8.5f), 1.0f, major ? 4.5f : 2.8f);
+    // Authentic 1988 Yamaha PortaSound MIN 1 2 3 4 MAX printed scale above the horizontal slide slot
+    static constexpr const char* kScaleLabels[6] = { "MIN", "1", "2", "3", "4", "MAX" };
+    const juce::Font scaleFont = condensedFace_
+                                     ? juce::Font(juce::FontOptions(condensedFace_).withHeight(7.0f))
+                                     : juce::Font(juce::FontOptions(7.0f).withStyle("Bold"));
+    g.setFont(scaleFont);
+    for (int i = 0; i < 6; ++i) {
+        const float tx = trackX + trackW * (static_cast<float>(i) / 5.0f);
+        const bool endPt = (i == 0 || i == 5);
+        g.setColour(endPt ? kSilkSilver.withAlpha(0.78f) : kSilkMuted.withAlpha(0.62f));
+        if (i == 0) {
+            g.drawText(kScaleLabels[i], static_cast<int>(r.getX()), static_cast<int>(r.getY()), 22, 8,
+                       juce::Justification::centredLeft);
+        } else if (i == 5) {
+            g.drawText(kScaleLabels[i], static_cast<int>(r.getRight() - 22.0f), static_cast<int>(r.getY()), 22, 8,
+                       juce::Justification::centredRight);
+        } else {
+            g.drawText(kScaleLabels[i], static_cast<int>(tx - 7.0f), static_cast<int>(r.getY()), 14, 8,
+                       juce::Justification::centred);
+        }
+        g.fillRect(tx - 0.5f, trackY - 7.5f, 1.0f, endPt ? 3.2f : 2.2f);
     }
 
     // Recessed dark horizontal slider slot
-    const juce::Rectangle<float> slot(trackX - 2.0f, trackY - 3.0f, trackW + 4.0f, 6.0f);
+    const juce::Rectangle<float> slot(trackX - 2.0f, trackY - 2.8f, trackW + 4.0f, 5.6f);
     g.setColour(juce::Colour(0xFF0A0C0E));
     g.fillRoundedRectangle(slot, 2.5f);
     g.setColour(juce::Colour(0xFF3A3F45));
@@ -242,28 +303,28 @@ void PSS480Panel::HardwareSliderLookAndFeel::drawLinearSlider(
 
     const float thumbX = std::clamp(sliderPos, trackX, trackX + trackW);
     if (thumbX > trackX + 1.0f) {
-        g.setColour(accent.withAlpha(0.68f));
-        g.fillRoundedRectangle(trackX, trackY - 1.3f, thumbX - trackX, 2.6f, 1.0f);
+        g.setColour(accent.withAlpha(0.72f));
+        g.fillRoundedRectangle(trackX, trackY - 1.2f, thumbX - trackX, 2.4f, 1.0f);
     }
 
     // Authentic 1988 PSS-480 grooved matte-black plastic horizontal slide thumb
-    const juce::Rectangle<float> thumb(thumbX - 7.5f, trackY - 7.5f, 15.0f, 15.0f);
+    const juce::Rectangle<float> thumb(thumbX - 7.0f, trackY - 6.8f, 14.0f, 13.6f);
     g.setColour(juce::Colours::black.withAlpha(0.65f));
-    g.fillRoundedRectangle(thumb.translated(0.0f, 1.6f), 2.5f);
+    g.fillRoundedRectangle(thumb.translated(0.0f, 1.4f), 2.3f);
 
-    juce::ColourGradient capGrad(juce::Colour(0xFF494F56), thumb.getX(), thumb.getY(),
+    juce::ColourGradient capGrad(juce::Colour(0xFF4B5159), thumb.getX(), thumb.getY(),
                                  juce::Colour(0xFF1F2226), thumb.getX(), thumb.getBottom(), false);
     g.setGradientFill(capGrad);
-    g.fillRoundedRectangle(thumb, 2.5f);
+    g.fillRoundedRectangle(thumb, 2.3f);
 
-    g.setColour(juce::Colour(0xFF5F666F));
-    g.drawRoundedRectangle(thumb, 2.5f, 0.85f);
+    g.setColour(juce::Colour(0xFF626A73));
+    g.drawRoundedRectangle(thumb, 2.3f, 0.85f);
 
     g.setColour(juce::Colour(0xFF141619));
-    g.fillRect(thumb.getCentreX() - 4.0f, thumb.getY() + 2.5f, 1.2f, thumb.getHeight() - 5.0f);
-    g.fillRect(thumb.getCentreX() + 2.8f, thumb.getY() + 2.5f, 1.2f, thumb.getHeight() - 5.0f);
+    g.fillRect(thumb.getCentreX() - 3.8f, thumb.getY() + 2.2f, 1.2f, thumb.getHeight() - 4.4f);
+    g.fillRect(thumb.getCentreX() + 2.6f, thumb.getY() + 2.2f, 1.2f, thumb.getHeight() - 4.4f);
     g.setColour(kSilkWhite);
-    g.fillRect(thumb.getCentreX() - 0.8f, thumb.getY() + 2.0f, 1.6f, thumb.getHeight() - 4.0f);
+    g.fillRect(thumb.getCentreX() - 0.8f, thumb.getY() + 1.8f, 1.6f, thumb.getHeight() - 3.6f);
 }
 
 void PSS480Panel::HardwareSliderLookAndFeel::drawToggleButton(
@@ -271,12 +332,15 @@ void PSS480Panel::HardwareSliderLookAndFeel::drawToggleButton(
 
     const auto r = button.getLocalBounds().toFloat();
     const bool on = button.getToggleState();
-    const float trackY = r.getCentreY() + 1.0f;
+    const float trackY = r.getY() + 14.5f;
     // Inline OFF [===|] ON layout prevents any label/thumb collision and mirrors the real PSS-480 POWER switch
     const float trackX = r.getX() + 26.0f;
     const float trackW = r.getWidth() - 48.0f;
 
-    g.setFont(juce::Font(juce::FontOptions(8.5f).withStyle("Bold")));
+    const juce::Font lblFont = condensedFace_
+                                   ? juce::Font(juce::FontOptions(condensedFace_).withHeight(9.5f))
+                                   : juce::Font(juce::FontOptions(9.0f).withStyle("Bold"));
+    g.setFont(lblFont);
     g.setColour(on ? kSilkMuted : kSilkWhite);
     g.drawText("OFF", static_cast<int>(r.getX()), static_cast<int>(trackY - 6.0f), 23, 12, juce::Justification::centredRight);
     g.setColour(on ? kPssMint : kSilkMuted);
@@ -295,7 +359,7 @@ void PSS480Panel::HardwareSliderLookAndFeel::drawToggleButton(
 
     const float thumbW = trackW * 0.46f;
     const float thumbX = on ? (trackX + trackW - thumbW) : trackX;
-    const juce::Rectangle<float> thumb(thumbX, trackY - 7.0f, thumbW, 14.0f);
+    const juce::Rectangle<float> thumb(thumbX, trackY - 6.8f, thumbW, 13.6f);
     g.setColour(juce::Colours::black.withAlpha(0.65f));
     g.fillRoundedRectangle(thumb.translated(0.0f, 1.4f), 2.5f);
 
@@ -310,7 +374,7 @@ void PSS480Panel::HardwareSliderLookAndFeel::drawToggleButton(
     const float cx = thumb.getCentreX();
     g.setColour(juce::Colour(0xFF141619));
     for (int i = -1; i <= 1; ++i) {
-        g.fillRect(cx + i * 3.5f - 0.6f, thumb.getY() + 2.5f, 1.2f, thumb.getHeight() - 5.0f);
+        g.fillRect(cx + i * 3.5f - 0.6f, thumb.getY() + 2.4f, 1.2f, thumb.getHeight() - 4.8f);
     }
 }
 
@@ -322,6 +386,7 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
         BinaryData::ArchivoSemiCondensedBold_ttf, BinaryData::ArchivoSemiCondensedBold_ttfSize);
     faceLogo_ = juce::Typeface::createSystemTypefaceFor(
         BinaryData::MichromaRegular_ttf, BinaryData::MichromaRegular_ttfSize);
+    sliderLaf_.setCondensedTypeface(faceCondensed_);
 
     setSize(kLogicalW, kLogicalH);
     setOpaque(true);
@@ -476,14 +541,20 @@ void PSS480Panel::buildChassisCache() {
 
     g.setFont(makeCondensedFont(11.0f));
     g.setColour(kSilkWhite);
-    g.drawText("DIGITAL SYNTHESIZER",  236, 260, 210, 14, juce::Justification::centredLeft);
-    g.drawText("PARAMETER / MIDI",     582, 260, 122, 14, juce::Justification::centredLeft);
-    g.drawText("VOICE / STYLE SELECT", 716, 260, 152, 14, juce::Justification::centredLeft);
-    g.drawText("EFFECT",               940, 260, 144, 14, juce::Justification::centredLeft);
+    g.drawText("DIGITAL SYNTHESIZER",  236, 259, 210, 14, juce::Justification::centredLeft);
+    g.drawText("PARAMETER / MIDI",     582, 259, 122, 14, juce::Justification::centredLeft);
+    g.drawText("VOICE / STYLE SELECT", 716, 259, 152, 14, juce::Justification::centredLeft);
+    g.drawText("EFFECT",               940, 259, 144, 14, juce::Justification::centredLeft);
 
     g.setFont(makeCondensedFont(9.5f));
-    g.setColour(kPssMint.withAlpha(0.85f));
-    g.drawText("2-OP FM / 5 USER BANKS", 430, 261, 140, 12, juce::Justification::centredRight);
+    g.setColour(kPssMint.withAlpha(0.88f));
+    g.drawText("2-OP FM / 5 USER BANKS", 430, 260, 140, 12, juce::Justification::centredRight);
+
+    // Signature 1988 Yamaha PortaSound color-coded silkscreen section rules
+    drawSectionRule(g, 236.0f, 274.5f, 334.0f, kPssMint);
+    drawSectionRule(g, 582.0f, 274.5f, 122.0f, kSilkSilver);
+    drawSectionRule(g, 716.0f, 274.5f, 152.0f, kPssGold);
+    drawSectionRule(g, 940.0f, 274.5f, 144.0f, kPssCoral);
 
     drawHairlineDivider(g, 575.0f, 262.0f, 388.0f);
     drawHairlineDivider(g, 709.0f, 262.0f, 388.0f);
@@ -503,18 +574,21 @@ void PSS480Panel::buildChassisCache() {
 
     g.setFont(makeCondensedFont(11.0f));
     g.setColour(kSilkWhite);
-    g.drawText("OUTPUT / MIXER",      26,  411, 224, 14, juce::Justification::centredLeft);
-    g.drawText("AUTO ACCOMPANIMENT",  268, 411, 284, 14, juce::Justification::centred);
-    g.drawText("RHYTHM CONTROL",      568, 411, 366, 14, juce::Justification::centred);
-    g.drawText("HARDWARE MONITOR",    950, 411, 228, 14, juce::Justification::centred);
-    g.drawText("DEMONSTRATION",      1194, 411, 104, 14, juce::Justification::centred);
+    g.drawText("OUTPUT / MIXER",      26,  410, 224, 14, juce::Justification::centredLeft);
+    g.drawText("AUTO ACCOMPANIMENT",  268, 410, 284, 14, juce::Justification::centred);
+    g.drawText("RHYTHM CONTROL",      568, 410, 366, 14, juce::Justification::centred);
+    g.drawText("HARDWARE MONITOR",    950, 410, 228, 14, juce::Justification::centred);
+    g.drawText("DEMONSTRATION",      1194, 410, 104, 14, juce::Justification::centred);
+
+    drawSectionRule(g,   26.0f, 425.0f, 222.0f, kSilkSilver.withAlpha(0.75f));
+    drawSectionRule(g,  268.0f, 425.0f, 284.0f, kPssMint);
+    drawSectionRule(g,  568.0f, 425.0f, 366.0f, kPssGold);
+    drawSectionRule(g,  950.0f, 425.0f, 228.0f, kSilkSilver.withAlpha(0.75f));
+    drawSectionRule(g, 1194.0f, 425.0f, 104.0f, kPssGold);
 
     g.setFont(makeCondensedFont(9.5f));
     g.setColour(kSilkSilver);
-    g.drawText("ANALOG LPF",  26,  428, 106, 12, juce::Justification::centred);
-    g.drawText("MASTER VOL", 142,  428, 106, 12, juce::Justification::centred);
-    g.drawText("FM LEVEL",    26,  469, 106, 12, juce::Justification::centred);
-    g.drawText("DRUM LEVEL", 142,  469, 106, 12, juce::Justification::centred);
+    g.drawText("ANALOG LPF", 26, 429, 106, 12, juce::Justification::centred);
 
     drawHairlineDivider(g, 259.0f, 413.0f, 502.0f);
     drawHairlineDivider(g, 559.0f, 413.0f, 502.0f);
@@ -539,36 +613,22 @@ void PSS480Panel::buildChassisCache() {
     g.drawText("MOD",   82, 526, 38, 13, juce::Justification::centred);
 
     // Pitch bend +, minor quarters, center detent tick, and - calibration marks
-    g.setFont(makeCondensedFont(9.5f));
+    g.setFont(makeCondensedFont(10.0f));
     g.setColour(kSilkSilver);
-    g.drawText("+", 18, 543, 10, 12, juce::Justification::centred);
-    g.drawText("-", 18, 675, 10, 12, juce::Justification::centred);
-    g.setColour(kSilkMuted.withAlpha(0.65f));
-    g.fillRect(23.0f, 580.0f, 4.0f, 1.0f);
-    g.fillRect(23.0f, 650.0f, 4.0f, 1.0f);
-    g.setColour(kSilkWhite.withAlpha(0.90f));
-    g.fillRect(21.0f, 614.2f, 6.5f, 1.8f);
+    g.drawText("+", 18, 542, 11, 12, juce::Justification::centred);
+    g.drawText("-", 18, 673, 11, 12, juce::Justification::centred);
+    g.setColour(kSilkMuted.withAlpha(0.70f));
+    g.fillRect(23.0f, 579.0f, 4.0f, 1.0f);
+    g.fillRect(23.0f, 649.0f, 4.0f, 1.0f);
+    g.setColour(kSilkWhite.withAlpha(0.92f));
+    g.fillRect(20.5f, 613.2f, 7.0f, 1.8f);
 
-    // Authentic 1988 Yamaha tapered modulation depth ramp graphic + endpoints beside MOD wheel
-    g.setFont(makeCondensedFont(8.5f));
+    // MOD wheel +/- endpoint labels (live tapered depth ramp is rendered dynamically in drawPitchModWheels)
+    g.setFont(makeCondensedFont(9.5f));
     g.setColour(kPssMint);
-    g.drawText("+", 122, 540, 14, 10, juce::Justification::centred);
+    g.drawText("+", 122, 538, 15, 11, juce::Justification::centred);
     g.setColour(kSilkMuted);
-    g.drawText("-", 122, 678, 14, 10, juce::Justification::centred);
-
-    juce::Path modRamp;
-    modRamp.startNewSubPath(125.0f, 553.0f);
-    modRamp.lineTo(133.0f, 553.0f);
-    modRamp.lineTo(128.0f, 676.0f);
-    modRamp.closeSubPath();
-    juce::ColourGradient rampGrad(kPssMint.withAlpha(0.88f), 125.0f, 553.0f,
-                                  kSilkMuted.withAlpha(0.32f), 125.0f, 676.0f, false);
-    g.setGradientFill(rampGrad);
-    g.fillPath(modRamp);
-
-    g.setFont(makeCondensedFont(8.5f));
-    g.setColour(kSilkMuted);
-    g.drawText("PITCH BEND / CC1", 20, 691, 124, 12, juce::Justification::centred);
+    g.drawText("-", 122, 677, 15, 11, juce::Justification::centred);
 
     // Outer chassis micro-chamfer highlight
     g.setColour(juce::Colours::white.withAlpha(0.06f));
@@ -577,16 +637,16 @@ void PSS480Panel::buildChassisCache() {
 
 void PSS480Panel::buildLayout() {
     // Authentic horizontal recessed slide controls inside OUTPUT / MIXER
-    lpfSwitch_.setBounds(26, 440, 106, 24);
-    masterSlider_.setBounds(142, 440, 106, 24);
-    fmSlider_.setBounds(26, 481, 106, 24);
-    drumSlider_.setBounds(142, 481, 106, 24);
+    lpfSwitch_.setBounds(26, 442, 106, 24);
+    masterSlider_.setBounds(142, 441, 106, 25);
+    fmSlider_.setBounds(26, 481, 106, 25);
+    drumSlider_.setBounds(142, 481, 106, 25);
 
-    pitchWheelRect_ = { 30.0f, 544.0f, 34.0f, 142.0f };
-    modWheelRect_   = { 84.0f, 544.0f, 34.0f, 142.0f };
+    pitchWheelRect_ = { 30.0f, 544.0f, 34.0f, 140.0f };
+    modWheelRect_   = { 84.0f, 544.0f, 34.0f, 140.0f };
 
-    voiceReadoutHitRect_  = { 242.0f, 56.0f, 270.0f, 36.0f };
-    rhythmReadoutHitRect_ = { 242.0f, 92.0f, 270.0f, 24.0f };
+    voiceReadoutHitRect_  = { 240.0f, 55.0f, 272.0f, 38.0f };
+    rhythmReadoutHitRect_ = { 240.0f, 93.0f, 272.0f, 23.0f };
 
     buildButtons();
     buildKeyboardGeometry();
@@ -607,10 +667,11 @@ void PSS480Panel::buildButtons() {
                       bool momentary = false,
                       IconGlyph icon = IconGlyph::None,
                       bool labelAboveCap = false,
-                      float capHeight = 0.0f) {
+                      float capHeight = 0.0f,
+                      bool blankCap = false) {
         TactileButton b;
         b.bounds = { x, y, w, h };
-        if (labelAboveCap && capHeight > 0.0f) {
+        if ((labelAboveCap || blankCap) && capHeight > 0.0f) {
             b.capRect = { x, y + h - capHeight, w, capHeight };
         }
         b.label = label;
@@ -624,6 +685,7 @@ void PSS480Panel::buildButtons() {
         b.ledBitMask = ledMask;
         b.momentaryHold = momentary;
         b.labelAboveCap = labelAboveCap;
+        b.blankCap = blankCap;
         buttons_.push_back(b);
     };
 
@@ -634,67 +696,67 @@ void PSS480Panel::buildButtons() {
     addBtn(720, 6, 84, 24, "AUDITION", "", ButtonKind::TestChord,     CapStyle::HeaderDark, -1, -1, -1, 0, false, IconGlyph::NoteChord);
     addBtn(810, 6, 60, 24, "RESET",    "", ButtonKind::ResetHw,       CapStyle::HeaderDark);
 
-    // --- Zone 1A: Under-LED Iconic PSS-480 Slim Bar Row inside Glossy Glass (y = 199..227) ---
-    addBtn(532, 200, 52, 26, "DOWN", "", ButtonKind::KeyMatrix,      CapStyle::LightGrey, 10, 7, -1, 0, true,  IconGlyph::Minus);
-    addBtn(589, 200, 30, 26, "RST",  "", ButtonKind::KeyMatrixReset, CapStyle::DarkBar);
-    addBtn(624, 200, 52, 26, "UP",   "", ButtonKind::KeyMatrix,      CapStyle::LightGrey, 10, 6, -1, 0, true,  IconGlyph::Plus);
+    // --- Zone 1A: Under-LED Iconic PSS-480 Slim Bar Row inside Glossy Glass (all 5 caps aligned y = 205..225) ---
+    addBtn(532, 205, 52, 20, "DOWN", "", ButtonKind::KeyMatrix,      CapStyle::LightGrey, 10, 7, -1, 0, true,  IconGlyph::Minus);
+    addBtn(589, 205, 30, 20, "RST",  "", ButtonKind::KeyMatrixReset, CapStyle::DarkBar);
+    addBtn(624, 205, 52, 20, "UP",   "", ButtonKind::KeyMatrix,      CapStyle::LightGrey, 10, 6, -1, 0, true,  IconGlyph::Plus);
 
-    addBtn(686, 200, 48, 26, "VOICE", "", ButtonKind::PanelMatrix, CapStyle::MintTeal, 4, 7, 1, 0x80);
-    addBtn(740, 200, 48, 26, "STYLE", "", ButtonKind::PanelMatrix, CapStyle::WarmGold, 4, 6, 0, 0x80);
+    // Authentic 1988 PSS-480 slim blank Mint-Teal (VOICE) & Warm-Gold (STYLE) bar caps directly below their glass LEDs
+    addBtn(686, 183, 48, 42, "VOICE", "", ButtonKind::PanelMatrix, CapStyle::MintTeal, 4, 7, 1, 0x80, false, IconGlyph::None, false, 20.0f, true);
+    addBtn(740, 183, 48, 42, "STYLE", "", ButtonKind::PanelMatrix, CapStyle::WarmGold, 4, 6, 0, 0x80, false, IconGlyph::None, false, 20.0f, true);
 
     // --- Zone 1B: Middle-Upper Tactile Sub-Panel (y = 256..394) ---
-    // Authentic 1988 PSS-480 style: crisp white silkscreen legend printed on matte chassis ABOVE slim molded bar cap!
-    // Full bounds remain clickable so VSTi mouse operation is fast and forgiving.
+    // Authentic 1988 PSS-480 style: jewel LED + crisp white silkscreen legend printed on matte chassis ABOVE slim molded bar cap!
     {
         const float sx = 236.0f;
         const float gap = 5.0f;
         const float w6 = (334.0f - gap * 5.0f) / 6.0f; // 51.5 px
-        const float r1y = 281.0f, r2y = 335.0f;
-        const float h = 48.0f;
-        const float capH = 21.0f;
+        const float r1y = 280.0f, r2y = 337.0f;
+        const float h = 49.0f;
+        const float capH = 16.0f;
 
-        addBtn(sx + 0 * (w6 + gap), r1y, w6, h, "ATTACK",  "0 / 1", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 0, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 1 * (w6 + gap), r1y, w6, h, "DECAY",   "2 / 3", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 1, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 2 * (w6 + gap), r1y, w6, h, "SPECTRM", "4 / 5", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 2, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 3 * (w6 + gap), r1y, w6, h, "WAVE",    "6 FB",  ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 4, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 4 * (w6 + gap), r1y, w6, h, "MODUL.",  "7 DEP", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 5, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 5 * (w6 + gap), r1y, w6, h, "LEVEL",   "8 OUT", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 3, -1, 0, false, IconGlyph::None, true, capH);
+        addBtn(sx + 0 * (w6 + gap), r1y, w6, h, "ATTACK",  "0 / 1", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 0, -6, kParamAttack,   false, IconGlyph::None, true, capH);
+        addBtn(sx + 1 * (w6 + gap), r1y, w6, h, "DECAY",   "2 / 3", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 1, -6, kParamDecay,    false, IconGlyph::None, true, capH);
+        addBtn(sx + 2 * (w6 + gap), r1y, w6, h, "SPECTRM", "4 / 5", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 2, -6, kParamSpectrum, false, IconGlyph::None, true, capH);
+        addBtn(sx + 3 * (w6 + gap), r1y, w6, h, "WAVE",    "6 FB",  ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 4, -6, kParamWave,     false, IconGlyph::None, true, capH);
+        addBtn(sx + 4 * (w6 + gap), r1y, w6, h, "MODUL.",  "7 DEP", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 5, -6, kParamModul,    false, IconGlyph::None, true, capH);
+        addBtn(sx + 5 * (w6 + gap), r1y, w6, h, "LEVEL",   "8 OUT", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 3, -6, kParamLevel,    false, IconGlyph::None, true, capH);
 
         for (int b = 0; b < 5; ++b) {
             addBtn(sx + b * (w6 + gap), r2y, w6, h,
-                   "BANK " + juce::String(b + 1), "b" + juce::String(b + 1),
+                   "BANK " + juce::String(b + 1), "USER b" + juce::String(b + 1),
                    ButtonKind::UserBank, CapStyle::LightGrey, 4, b, -4, static_cast<uint8_t>(b), false, IconGlyph::None, true, capH);
         }
         addBtn(sx + 5 * (w6 + gap), r2y, w6, h, "STORE", "WRITE", ButtonKind::StoreArm, CapStyle::CoralRed, 4, 5, -3, 1, false, IconGlyph::None, true, capH);
     }
 
-    // Col 2: PARAMETER / MIDI (x = 582..704, w = 122)
+    // Col 2: PARAMETER / MIDI (x = 582..704, w = 122) — locked to exact Row 1 / Row 2 baselines
     {
         const float sx = 582.0f;
         const float gap = 4.0f;
         const float w3 = (122.0f - gap * 2.0f) / 3.0f;
         const float w2 = (122.0f - gap) / 2.0f;
-        const float capH = 21.0f;
+        const float capH = 16.0f;
 
-        addBtn(sx + 0 * (w3 + gap), 281.0f, w3, 48.0f, "TEMPO",  "BPM",   ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 0, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 1 * (w3 + gap), 281.0f, w3, 48.0f, "TRANSP", "SYS 9", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 1, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 2 * (w3 + gap), 281.0f, w3, 48.0f, "TUNING", "SYS A", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 2, -1, 0, false, IconGlyph::None, true, capH);
+        addBtn(sx + 0 * (w3 + gap), 280.0f, w3, 49.0f, "TEMPO",  "BPM",   ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 0, -6, kParamTempo,  false, IconGlyph::None, true, capH);
+        addBtn(sx + 1 * (w3 + gap), 280.0f, w3, 49.0f, "TRANSP", "SYS 9", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 1, -6, kParamTransp, false, IconGlyph::None, true, capH);
+        addBtn(sx + 2 * (w3 + gap), 280.0f, w3, 49.0f, "TUNING", "SYS A", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 2, -6, kParamTuning, false, IconGlyph::None, true, capH);
 
-        addBtn(sx,                  335.0f, w2, 48.0f, "MIDI CH",  "SYS C", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 4, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + w2 + gap,       335.0f, w2, 48.0f, "MIDI CTL", "SYS E", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 6, -1, 0, false, IconGlyph::None, true, capH);
+        addBtn(sx,                  337.0f, w2, 49.0f, "MIDI CH",  "SYS C", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 4, -6, kParamMidiCh,  false, IconGlyph::None, true, capH);
+        addBtn(sx + w2 + gap,       337.0f, w2, 49.0f, "MIDI CTL", "SYS E", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 6, -6, kParamMidiCtl, false, IconGlyph::None, true, capH);
     }
 
     // Col 3: VOICE / STYLE SELECT Keypad + Quick Step Arrows (x = 716..926, w = 210)
     {
-        addBtn(874.0f, 259.0f, 24.0f, 17.0f, "", "", ButtonKind::StepVoiceDown, CapStyle::DarkBar, -1, -1, -1, 0, false, IconGlyph::ArrowLeft);
-        addBtn(902.0f, 259.0f, 24.0f, 17.0f, "", "", ButtonKind::StepVoiceUp,   CapStyle::DarkBar, -1, -1, -1, 0, false, IconGlyph::ArrowRight);
+        addBtn(874.0f, 258.0f, 24.0f, 17.0f, "", "", ButtonKind::StepVoiceDown, CapStyle::DarkBar, -1, -1, -1, 0, false, IconGlyph::ArrowLeft);
+        addBtn(902.0f, 258.0f, 24.0f, 17.0f, "", "", ButtonKind::StepVoiceUp,   CapStyle::DarkBar, -1, -1, -1, 0, false, IconGlyph::ArrowRight);
 
         const float sx = 716.0f;
         const float gap = 4.0f;
         const float wk = (210.0f - gap * 4.0f) / 5.0f;
         for (int d = 0; d < 5; ++d) {
-            addBtn(sx + d * (wk + gap), 287.0f, wk, 42.0f, juce::String(d),     "", ButtonKind::PanelMatrix, CapStyle::DarkBar, 0, d);
-            addBtn(sx + d * (wk + gap), 340.0f, wk, 42.0f, juce::String(d + 5), "", ButtonKind::PanelMatrix, CapStyle::DarkBar, 1, d);
+            addBtn(sx + d * (wk + gap), 286.0f, wk, 44.0f, juce::String(d),     "", ButtonKind::PanelMatrix, CapStyle::KeypadDark, 0, d);
+            addBtn(sx + d * (wk + gap), 339.0f, wk, 44.0f, juce::String(d + 5), "", ButtonKind::PanelMatrix, CapStyle::KeypadDark, 1, d);
         }
     }
 
@@ -719,9 +781,9 @@ void PSS480Panel::buildButtons() {
         const float sx = 268.0f;
         const float gap = 7.0f;
         const float w4 = (284.0f - gap * 3.0f) / 4.0f; // 65.75 px
-        const float by = 434.0f;
-        const float bh = 62.0f;
-        const float capH = 26.0f;
+        const float by = 435.0f;
+        const float bh = 63.0f;
+        const float capH = 24.0f;
 
         addBtn(sx + 0 * (w4 + gap), by, w4, bh, "NORMAL",   "ABC OFF",  ButtonKind::PanelMatrix, CapStyle::LightGrey, 0, 5, 8,  0x20, false, IconGlyph::None, true, capH);
         addBtn(sx + 1 * (w4 + gap), by, w4, bh, "SINGLE",   "FINGER",   ButtonKind::PanelMatrix, CapStyle::LightGrey, 0, 6, 8,  0x40, false, IconGlyph::None, true, capH);
@@ -734,9 +796,9 @@ void PSS480Panel::buildButtons() {
         const float sx = 568.0f;
         const float gap = 7.0f;
         const float w5 = (366.0f - gap * 4.0f) / 5.0f; // 67.6 px
-        const float by = 434.0f;
-        const float bh = 62.0f;
-        const float capH = 26.0f;
+        const float by = 435.0f;
+        const float bh = 63.0f;
+        const float capH = 24.0f;
 
         addBtn(sx + 0 * (w5 + gap), by, w5, bh, "START / STOP", "",      ButtonKind::PanelMatrix, CapStyle::CoralRed,  8, 0, -5, 1, false, IconGlyph::None, true, capH);
         addBtn(sx + 1 * (w5 + gap), by, w5, bh, "SYNC",         "START", ButtonKind::PanelMatrix, CapStyle::LightGrey, 8, 1, -1, 0, false, IconGlyph::None, true, capH);
@@ -746,7 +808,7 @@ void PSS480Panel::buildButtons() {
     }
 
     // DEMONSTRATION (Far Right golden-yellow bar cap matching physical PSS-480!)
-    addBtn(1198.0f, 434.0f, 96.0f, 62.0f, "DEMO SONG", "START / STOP", ButtonKind::PanelMatrix, CapStyle::WarmGold, 1, 5, -1, 0, false, IconGlyph::None, true, 26.0f);
+    addBtn(1198.0f, 435.0f, 96.0f, 63.0f, "DEMO SONG", "START / STOP", ButtonKind::PanelMatrix, CapStyle::WarmGold, 1, 5, -7, 1, false, IconGlyph::None, true, 24.0f);
 }
 
 void PSS480Panel::buildKeyboardGeometry() {
@@ -865,6 +927,12 @@ bool PSS480Panel::isButtonLedLit(const TactileButton& b) const {
     if (b.ledLatchIdx == -5) {
         return telemetry_.rhythmPlaying;
     }
+    if (b.ledLatchIdx == -6) {
+        return isParamLedActive(telemetry_.latches[6], telemetry_.pgmLoaded, b.ledBitMask);
+    }
+    if (b.ledLatchIdx == -7) {
+        return telemetry_.rhythmPlaying && telemetry_.rhythmNumber == 99;
+    }
     return false;
 }
 
@@ -897,15 +965,19 @@ void PSS480Panel::mouseMove(const juce::MouseEvent& e) {
     const int hb = hitTestButton(p);
     const ActiveWheel hw = (hb < 0) ? hitTestWheel(p) : ActiveWheel::None;
     const int hk = (hb < 0 && hw == ActiveWheel::None) ? hitTestKey(p) : -1;
-    const bool overReadout = (hb < 0) && (voiceReadoutHitRect_.contains(p) || rhythmReadoutHitRect_.contains(p));
+    const bool vr = (hb < 0) && voiceReadoutHitRect_.contains(p);
+    const bool rr = (hb < 0) && rhythmReadoutHitRect_.contains(p);
 
-    if (hb != hoveredBtnIdx_ || hk != hoveredMidiNote_ || hw != hoveredWheel_) {
+    if (hb != hoveredBtnIdx_ || hk != hoveredMidiNote_ || hw != hoveredWheel_ ||
+        vr != voiceReadoutHovered_ || rr != rhythmReadoutHovered_) {
         hoveredBtnIdx_ = hb;
         hoveredMidiNote_ = hk;
         hoveredWheel_ = hw;
+        voiceReadoutHovered_ = vr;
+        rhythmReadoutHovered_ = rr;
         if (hw != ActiveWheel::None) {
             setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
-        } else if (hb >= 0 || hk >= 0 || overReadout) {
+        } else if (hb >= 0 || hk >= 0 || vr || rr) {
             setMouseCursor(juce::MouseCursor::PointingHandCursor);
         } else {
             setMouseCursor(juce::MouseCursor::NormalCursor);
@@ -915,16 +987,25 @@ void PSS480Panel::mouseMove(const juce::MouseEvent& e) {
 }
 
 void PSS480Panel::mouseExit(const juce::MouseEvent&) {
-    if (hoveredBtnIdx_ >= 0 || hoveredMidiNote_ >= 0 || hoveredWheel_ != ActiveWheel::None) {
+    if (hoveredBtnIdx_ >= 0 || hoveredMidiNote_ >= 0 || hoveredWheel_ != ActiveWheel::None ||
+        voiceReadoutHovered_ || rhythmReadoutHovered_) {
         hoveredBtnIdx_ = -1;
         hoveredMidiNote_ = -1;
         hoveredWheel_ = ActiveWheel::None;
+        voiceReadoutHovered_ = false;
+        rhythmReadoutHovered_ = false;
         setMouseCursor(juce::MouseCursor::NormalCursor);
         repaint();
     }
 }
 
 void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown()) return;
+
+    // Reset any stale press latch (e.g. if an async menu or OS dialog consumed a previous mouseUp).
+    pressedBtnIdx_ = -1;
+    activeWheel_ = ActiveWheel::None;
+
     const auto p = e.position;
 
     const ActiveWheel wheel = hitTestWheel(p);
@@ -938,7 +1019,12 @@ void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
 
     const int bIdx = hitTestButton(p);
     if (bIdx >= 0) {
-        pressedBtnIdx_ = bIdx;
+        const auto kind = buttons_[bIdx].kind;
+        const bool opensAsyncModal = (kind == ButtonKind::LoadRom ||
+                                      kind == ButtonKind::VoiceBrowser ||
+                                      kind == ButtonKind::RhythmBrowser ||
+                                      kind == ButtonKind::ResetHw);
+        pressedBtnIdx_ = opensAsyncModal ? -1 : bIdx;
         handleButtonDown(bIdx);
         repaint();
         return;
@@ -1035,15 +1121,11 @@ void PSS480Panel::mouseDoubleClick(const juce::MouseEvent& e) {
 
 void PSS480Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
     const ActiveWheel target = hitTestWheel(e.position);
+    // Only the continuous unipolar MOD wheel responds to scroll-wheel adjustment;
+    // the spring-loaded PITCH wheel is drag-only so accidental trackpad scrolling never leaves pitch detuned.
     if (target == ActiveWheel::Mod) {
         modWheelUi_ = std::clamp(modWheelUi_ + wheel.deltaY * 0.25f, 0.0f, 1.0f);
         processor_.setModWheel(modWheelUi_);
-        repaint();
-        return;
-    }
-    if (target == ActiveWheel::Pitch) {
-        pitchWheelUi_ = std::clamp(pitchWheelUi_ + wheel.deltaY * 0.35f, -1.0f, 1.0f);
-        processor_.setPitchWheel(pitchWheelUi_);
         repaint();
     }
 }
@@ -1232,7 +1314,8 @@ void PSS480Panel::paint(juce::Graphics& g) {
     drawSpeakerDynamic(g, kRightSpeakerRect, smoothMeterR_);
 
     drawDisplayBay(g);
-    drawHardwareStatusDeck(g, { 950.0f, 434.0f, 228.0f, 64.0f });
+    drawMixerReadouts(g);
+    drawHardwareStatusDeck(g, { 950.0f, 435.0f, 228.0f, 63.0f });
 
     for (int i = 0; i < static_cast<int>(buttons_.size()); ++i) {
         drawTactileButton(g, buttons_[i], i == hoveredBtnIdx_, i == pressedBtnIdx_);
@@ -1332,6 +1415,25 @@ void PSS480Panel::drawSpeakerDynamic(juce::Graphics& g, juce::Rectangle<float> r
     g.restoreState();
 }
 
+void PSS480Panel::drawMixerReadouts(juce::Graphics& g) const {
+    auto drawPair = [&](int x, int y, const char* name, float val, juce::Colour accent) {
+        const int pct = static_cast<int>(std::lround(val * 100.0f));
+        g.setFont(makeCondensedFont(9.2f));
+        g.setColour(kSilkSilver);
+        g.drawText(name, x, y, 72, 11, juce::Justification::centredLeft);
+        g.setColour(accent.withAlpha(0.88f));
+        g.drawText(juce::String(pct) + "%", x + 70, y, 36, 11, juce::Justification::centredRight);
+    };
+
+    const float masterVal = processor_.apvts.getRawParameterValue("masterGain")->load();
+    const float fmVal = processor_.apvts.getRawParameterValue("fmMix")->load();
+    const float drumVal = processor_.apvts.getRawParameterValue("drumMix")->load();
+
+    drawPair(142, 429, "MASTER VOL", masterVal, kPssCoral);
+    drawPair(26,  469, "FM LEVEL",   fmVal,     kPssMint);
+    drawPair(142, 469, "DRUM LEVEL", drumVal,   kPssGold);
+}
+
 void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
     const auto glass = kGlassBezelRect.reduced(4.0f);
 
@@ -1344,9 +1446,9 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
     g.drawRoundedRectangle(glass, 3.0f, 0.9f);
 
     // Signature 1988 PSS-480 top hairline color accent stripes inside glass (mint left = VOICE, gold right = STYLE)
-    g.setColour(kPssMint.withAlpha(0.70f));
+    g.setColour(kPssMint.withAlpha(0.75f));
     g.fillRect(240.0f, glass.getY() + 2.0f, 272.0f, 1.8f);
-    g.setColour(kPssGold.withAlpha(0.70f));
+    g.setColour(kPssGold.withAlpha(0.75f));
     g.fillRect(808.0f, glass.getY() + 2.0f, 272.0f, 1.8f);
 
     g.setColour(juce::Colours::white.withAlpha(0.07f));
@@ -1358,7 +1460,7 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
         const juce::Rectangle<float> patchBox(240.0f, 55.0f, 272.0f, 61.0f);
         g.setColour(juce::Colour(0xFF0E1215));
         g.fillRoundedRectangle(patchBox, 3.5f);
-        g.setColour(kPssMint.withAlpha(0.24f));
+        g.setColour((voiceReadoutHovered_ || rhythmReadoutHovered_) ? kPssMint.withAlpha(0.55f) : kPssMint.withAlpha(0.24f));
         g.drawRoundedRectangle(patchBox, 3.5f, 0.9f);
 
         const bool rhythmLed = (telemetry_.latches[0] & 0x80) != 0;
@@ -1370,17 +1472,27 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
                                        : pad2(telemetry_.voiceNumber);
 
         g.setFont(makeCondensedFont(9.5f));
-        g.setColour(kPssMint.withAlpha(0.82f));
-        g.drawText("ACTIVE VOICE", 248, 58, 92, 11, juce::Justification::centredLeft);
+        g.setColour(telemetry_.pgmLoaded ? kPssMint.withAlpha(0.85f) : kPssCoral);
+        g.drawText(telemetry_.pgmLoaded ? "ACTIVE VOICE" : "ROM REQUIRED", 248, 58, 100, 11, juce::Justification::centredLeft);
 
         const juce::Rectangle<float> bpmTag(452.0f, 58.0f, 53.0f, 13.0f);
-        g.setColour(kPssGold.withAlpha(0.14f));
+        g.setColour(kPssGold.withAlpha(telemetry_.pgmLoaded ? 0.14f : 0.06f));
         g.fillRoundedRectangle(bpmTag, 2.5f);
-        g.setColour(kPssGold.withAlpha(0.55f));
+        g.setColour(kPssGold.withAlpha(telemetry_.pgmLoaded ? 0.55f : 0.25f));
         g.drawRoundedRectangle(bpmTag, 2.5f, 0.7f);
         g.setFont(makeCondensedFont(9.5f));
-        g.setColour(kPssGold);
-        g.drawText(pad3(telemetry_.tempoBpm) + " BPM", bpmTag.toNearestInt(), juce::Justification::centred);
+        g.setColour(telemetry_.pgmLoaded ? kPssGold : kSilkMuted);
+        g.drawText(telemetry_.pgmLoaded ? (pad3(telemetry_.tempoBpm) + " BPM") : "-- BPM",
+                   bpmTag.toNearestInt(), juce::Justification::centred);
+
+        auto drawMiniChevron = [&](float cx, float cy, juce::Colour col) {
+            juce::Path chev;
+            chev.startNewSubPath(cx - 3.0f, cy - 1.4f);
+            chev.lineTo(cx, cy + 1.8f);
+            chev.lineTo(cx + 3.0f, cy - 1.4f);
+            g.setColour(col);
+            g.strokePath(chev, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        };
 
         g.setFont(makeSemiFont(17.5f));
         if (!telemetry_.pgmLoaded) {
@@ -1393,7 +1505,8 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
             g.drawText("Click LOAD ROM or drop PSS-480 .zip / .bin", 248, 96, 256, 17, juce::Justification::centredLeft, true);
         } else {
             g.setColour(rhythmLed ? kSilkSilver : kPssMint);
-            g.drawText(vCode + "  " + vName, 248, 70, 256, 21, juce::Justification::centredLeft, true);
+            g.drawText(vCode + "  " + vName, 248, 70, 240, 21, juce::Justification::centredLeft, true);
+            drawMiniChevron(499.0f, 81.0f, voiceReadoutHovered_ ? kPssMint : kPssMint.withAlpha(0.45f));
 
             g.setColour(juce::Colours::white.withAlpha(0.08f));
             g.fillRect(248.0f, 93.0f, 256.0f, 1.0f);
@@ -1405,7 +1518,8 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
             } else {
                 g.setFont(makeSemiFont(13.0f));
                 g.setColour(kPssGold);
-                g.drawText("STYLE " + pad2(telemetry_.rhythmNumber) + "  " + rName, 248, 96, 256, 17, juce::Justification::centredLeft, true);
+                g.drawText("STYLE " + pad2(telemetry_.rhythmNumber) + "  " + rName, 248, 96, 240, 17, juce::Justification::centredLeft, true);
+                drawMiniChevron(499.0f, 105.0f, rhythmReadoutHovered_ ? kPssGold : kPssGold.withAlpha(0.45f));
             }
         }
 
@@ -1442,15 +1556,15 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
         g.drawText("TEMPO / PARAMETER & VALUE", 532, 100, 144, 11, juce::Justification::centred);
         g.drawText("VOICE / STYLE",             686, 100, 102, 11, juce::Justification::centred);
 
-        // Left 3-digit GaAsP LED cavity with subtle ruby glass tint (L6, L5, L4 + DP on L6 bit 7)
+        // Left 3-digit GaAsP LED cavity with subtle ruby glass tint (L6, L5, L4; only L6 carries a hardware DP!)
         const juce::Rectangle<float> ledBoxL(532.0f, 113.0f, 144.0f, 64.0f);
         g.setColour(juce::Colour(0xFF0B0304));
         g.fillRoundedRectangle(ledBoxL, 3.0f);
         g.setColour(juce::Colour(0xFF38161B));
         g.drawRoundedRectangle(ledBoxL, 3.0f, 0.9f);
-        drawSevenSegDigit(g, { 540.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[6], (telemetry_.latches[6] & 0x80) != 0);
-        drawSevenSegDigit(g, { 585.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[5], false);
-        drawSevenSegDigit(g, { 630.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[4], false);
+        drawSevenSegDigit(g, { 540.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[6], true,  (telemetry_.latches[6] & 0x80) != 0);
+        drawSevenSegDigit(g, { 585.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[5], false, false);
+        drawSevenSegDigit(g, { 630.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[4], false, false);
 
         // Right 2-digit GaAsP LED cavity (L1, L0)
         const juce::Rectangle<float> ledBoxR(686.0f, 113.0f, 102.0f, 64.0f);
@@ -1458,20 +1572,20 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
         g.fillRoundedRectangle(ledBoxR, 3.0f);
         g.setColour(juce::Colour(0xFF38161B));
         g.drawRoundedRectangle(ledBoxR, 3.0f, 0.9f);
-        drawSevenSegDigit(g, { 696.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[1], false);
-        drawSevenSegDigit(g, { 740.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[0], false);
+        drawSevenSegDigit(g, { 696.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[1], false, false);
+        drawSevenSegDigit(g, { 740.0f, 119.0f, 38.0f, 52.0f }, telemetry_.latches[0], false, false);
 
-        g.setFont(makeCondensedFont(9.0f));
+        g.setFont(makeCondensedFont(9.5f));
         g.setColour(kSilkSilver);
-        g.drawText("-    VALUE    +", 532, 183, 144, 12, juce::Justification::centred);
+        g.drawText("-    VALUE    +", 532, 184, 144, 12, juce::Justification::centred);
 
-        drawRoundJewelLed(g, 694.0f, 189.0f, 2.7f, voiceLed, kLedRedCore);
+        drawRoundJewelLed(g, 693.0f, 191.0f, 2.7f, voiceLed, kLedRedCore);
         g.setColour(voiceLed ? kPssMint : kSilkSilver);
-        g.drawText("VOICE", 700, 183, 34, 12, juce::Justification::centredLeft);
+        g.drawText("VOICE", 700, 185, 36, 12, juce::Justification::centredLeft);
 
-        drawRoundJewelLed(g, 748.0f, 189.0f, 2.7f, rhythmLed, kLedRedCore);
+        drawRoundJewelLed(g, 747.0f, 191.0f, 2.7f, rhythmLed, kLedRedCore);
         g.setColour(rhythmLed ? kPssGold : kSilkSilver);
-        g.drawText("STYLE", 754, 183, 34, 12, juce::Justification::centredLeft);
+        g.drawText("STYLE", 754, 185, 36, 12, juce::Justification::centredLeft);
     }
 
     // ================= RIGHT PANE: Phosphor Mint-Teal Oscilloscope + RYP7 11-Drum Matrix =================
@@ -1494,7 +1608,7 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
     g.restoreState();
 }
 
-void PSS480Panel::drawSevenSegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask, bool showDp) const {
+void PSS480Panel::drawSevenSegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask, bool hasDp, bool showDp) const {
     g.saveState();
     const auto c = r.getCentre();
     const auto slant = juce::AffineTransform::translation(-c.x, -c.y)
@@ -1563,19 +1677,21 @@ void PSS480Panel::drawSevenSegDigit(juce::Graphics& g, juce::Rectangle<float> r,
 
     g.restoreState();
 
-    const float dpX = r.getRight() - 4.5f;
+    if (!hasDp) return;
+
+    const float dpX = r.getRight() - 4.0f;
     const float dpY = r.getBottom() - 7.5f;
     if (showDp) {
-        g.setColour(kLedRedCore.withAlpha(0.36f));
-        g.fillEllipse(dpX - 3.0f, dpY - 3.0f, 11.0f, 11.0f);
+        g.setColour(kLedRedCore.withAlpha(0.38f));
+        g.fillEllipse(dpX - 3.0f, dpY - 3.0f, 11.5f, 11.5f);
         g.setColour(kLedRedCore);
-        g.fillEllipse(dpX, dpY, 5.0f, 5.0f);
+        g.fillEllipse(dpX, dpY, 5.5f, 5.5f);
         g.setColour(kLedRedHot);
-        g.fillEllipse(dpX + 1.2f, dpY + 1.2f, 2.2f, 2.2f);
+        g.fillEllipse(dpX + 1.3f, dpY + 1.3f, 2.4f, 2.4f);
         return;
     }
     g.setColour(kLedRedDim);
-    g.fillEllipse(dpX, dpY, 5.0f, 5.0f);
+    g.fillEllipse(dpX, dpY, 5.5f, 5.5f);
 }
 
 void PSS480Panel::drawMiniWaveIcon(juce::Graphics& g, juce::Rectangle<float> r, uint8_t waveIdx, juce::Colour col) const {
@@ -1630,8 +1746,26 @@ void PSS480Panel::drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) c
     }
     const auto& fv = telemetry_.fmVoices[bestVoice];
 
-    const juce::Rectangle<float> modBox(r.getX() + 7.0f, r.getY() + 20.0f, 122.0f, 64.0f);
-    const juce::Rectangle<float> carBox(r.getRight() - 129.0f, r.getY() + 20.0f, 122.0f, 64.0f);
+    const juce::Rectangle<float> modBox(r.getX() + 7.0f, r.getY() + 27.0f, 122.0f, 59.0f);
+    const juce::Rectangle<float> carBox(r.getRight() - 129.0f, r.getY() + 27.0f, 122.0f, 59.0f);
+
+    // Authentic 1988 Yamaha 2-op FM self-feedback loop path above OP1 MOD (intensity reflects feedback 0..7)
+    {
+        const float fbAlpha = 0.25f + (static_cast<float>(fv.feedback) / 7.0f) * 0.68f;
+        const float loopTop = r.getY() + 19.5f;
+        const float outX = modBox.getRight() - 16.0f;
+        const float inX = modBox.getX() + 18.0f;
+        juce::Path fbLoop;
+        fbLoop.startNewSubPath(outX, modBox.getY());
+        fbLoop.lineTo(outX, loopTop);
+        fbLoop.lineTo(inX, loopTop);
+        fbLoop.lineTo(inX, modBox.getY() - 2.0f);
+        g.setColour(kPssGold.withAlpha(fbAlpha));
+        g.strokePath(fbLoop, juce::PathStrokeType(1.25f));
+        juce::Path fbHead;
+        fbHead.addTriangle(inX, modBox.getY() + 0.5f, inX - 3.0f, modBox.getY() - 4.0f, inX + 3.0f, modBox.getY() - 4.0f);
+        g.fillPath(fbHead);
+    }
 
     auto drawOpBox = [&](juce::Rectangle<float> box, const juce::String& title,
                          uint8_t waveIdx, uint8_t mul, uint8_t tl, int fb,
@@ -1645,19 +1779,19 @@ void PSS480Panel::drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) c
         g.setColour(col);
         g.drawText(title, box.reduced(5.0f, 3.0f).withHeight(11.0f).toNearestInt(), juce::Justification::centredLeft);
 
-        drawMiniWaveIcon(g, { box.getRight() - 38.0f, box.getY() + 4.0f, 33.0f, 17.0f }, waveIdx, col);
+        drawMiniWaveIcon(g, { box.getRight() - 38.0f, box.getY() + 4.0f, 33.0f, 16.0f }, waveIdx, col);
 
-        juce::String spec = juce::String(waveShortName(waveIdx)) + "  x" + juce::String(static_cast<int>(mul))
-                          + "  TL" + pad2(static_cast<int>(tl));
+        juce::String spec = juce::String(waveShortName(waveIdx)) + " " + formatOpMul(mul)
+                          + " TL" + pad2(static_cast<int>(tl));
         if (fb >= 0) spec += " FB" + juce::String(fb);
 
-        g.setFont(makeCondensedFont(10.5f));
+        g.setFont(makeCondensedFont(10.2f));
         g.setColour(kSilkWhite);
-        g.drawText(spec, box.reduced(5.0f, 0.0f).withTrimmedTop(24.0f).withHeight(15.0f).toNearestInt(),
+        g.drawText(spec, box.reduced(5.0f, 0.0f).withTrimmedTop(22.0f).withHeight(15.0f).toNearestInt(),
                    juce::Justification::centredLeft);
 
-        // Live envelope bar + miniature printed envelope silhouette (nod to real PSS-480 glass schematic)
-        const auto barBg = box.reduced(5.0f, 0.0f).withTop(box.getBottom() - 11.0f).withHeight(6.0f);
+        // Live envelope bar
+        const auto barBg = box.reduced(5.0f, 0.0f).withTop(box.getBottom() - 10.5f).withHeight(5.5f);
         g.setColour(juce::Colour(0xFF1A2026));
         g.fillRoundedRectangle(barBg, 2.0f);
         if (envLevel > 0.005f) {
@@ -1670,7 +1804,7 @@ void PSS480Panel::drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) c
     drawOpBox(modBox, "OP1 MOD", fv.modWave, fv.modMul, fv.modTl, fv.feedback, fv.modEnvLevel, kPssGold);
     drawOpBox(carBox, "OP2 CAR", fv.carWave, fv.carMul, fv.carTl, -1,          fv.carEnvLevel, kPssMint);
 
-    // Feedback loop graphic over OP1 (authentic 1988 Yamaha FM diagram touch)
+    // Modulator -> Carrier signal path arrow
     const float ay = modBox.getCentreY();
     g.setColour(kPssGold.withAlpha(0.90f));
     g.drawLine(modBox.getRight() + 2.0f, ay, carBox.getX() - 6.0f, ay, 1.8f);
@@ -1678,7 +1812,7 @@ void PSS480Panel::drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) c
     arrow.addTriangle(carBox.getX() - 2.0f, ay, carBox.getX() - 8.5f, ay - 4.0f, carBox.getX() - 8.5f, ay + 4.0f);
     g.fillPath(arrow);
 
-    const auto polyR = juce::Rectangle<float>(r.getX() + 7.0f, r.getBottom() - 25.0f, r.getWidth() - 14.0f, 18.0f);
+    const auto polyR = juce::Rectangle<float>(r.getX() + 7.0f, r.getBottom() - 23.0f, r.getWidth() - 14.0f, 17.0f);
     g.setFont(makeCondensedFont(9.5f));
     g.setColour(kSilkSilver);
     g.drawText("FM POLY " + pad2(telemetry_.activeFmVoices) + "/12",
@@ -1848,26 +1982,34 @@ void PSS480Panel::drawHardwareStatusDeck(juce::Graphics& g, juce::Rectangle<floa
     if (abcFinger) abcText = "ABC: FINGERED";
     if (!abcFinger && abcSingle) abcText = "ABC: SINGLE";
 
+    const juce::String memLabel = storeArmed_
+                                      ? "STORE ARMED!"
+                                      : (telemetry_.pgmLoaded ? "SRAM 8KB OK" : "ROM: MISSING");
+    const bool memActive = storeArmed_ || telemetry_.pgmLoaded;
+    const juce::Colour memCol = storeArmed_ ? kLedRedCore : (telemetry_.pgmLoaded ? kPssEmerald : kPssCoral);
+
     drawCell(0, 0, "SYMPHONIC BBD", symphOn, kLedRedCore);
     drawCell(1, 0, telemetry_.rhythmPlaying ? "RHYTHM: RUN" : "RHYTHM: STOP", telemetry_.rhythmPlaying, kPssMint);
     drawCell(0, 1, abcText, abcSingle || abcFinger, kPssGold);
-    drawCell(1, 1, storeArmed_ ? "STORE ARMED!" : "SRAM 8KB OK", storeArmed_ || telemetry_.pgmLoaded, storeArmed_ ? kLedRedCore : kPssEmerald);
+    drawCell(1, 1, memLabel, memActive || !telemetry_.pgmLoaded, memCol);
 }
 
 void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, bool hovered, bool pressed) const {
     const bool ledLit = isButtonLedLit(b);
     const bool isHeader = (b.cap == CapStyle::HeaderDark);
     const bool isEffect = (b.cap == CapStyle::EffectSwitch);
+    const bool isKeypad = (b.cap == CapStyle::KeypadDark);
 
     // Authentic 1988 PSS-480 layout: silkscreen label + red hardware jewel LED printed on matte chassis ABOVE slim molded bar cap
     if (b.labelAboveCap && !b.capRect.isEmpty()) {
         const juce::Rectangle<float> labelZone(b.bounds.getX(), b.bounds.getY(),
                                                b.bounds.getWidth(), b.capRect.getY() - b.bounds.getY() - 2.0f);
         const bool hasLed = (b.ledLatchIdx != -1);
-        const bool tallLowerDeck = (labelZone.getHeight() >= 30.0f);
+        const bool tallLowerDeck = (labelZone.getHeight() >= 34.0f);
 
         if (hasLed) {
-            drawRoundJewelLed(g, labelZone.getCentreX(), labelZone.getY() + 4.5f, 2.7f, ledLit, kLedRedCore);
+            const float ledR = tallLowerDeck ? 2.7f : 2.3f;
+            drawRoundJewelLed(g, labelZone.getCentreX(), labelZone.getY() + 4.0f, ledR, ledLit, kLedRedCore);
         }
 
         if (tallLowerDeck) {
@@ -1878,21 +2020,17 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
             if (b.subLabel.isNotEmpty()) {
                 g.setFont(makeCondensedFont(8.5f));
                 g.setColour(kSilkMuted);
-                g.drawText(b.subLabel, labelZone.withTop(labelZone.getY() + 22.0f).withHeight(11.0f).toNearestInt(), juce::Justification::centred);
+                g.drawText(b.subLabel, labelZone.withTop(labelZone.getY() + 22.5f).withHeight(11.0f).toNearestInt(), juce::Justification::centred);
             }
-        } else if (hasLed) {
-            g.setFont(makeCondensedFont(9.8f));
-            g.setColour(kSilkWhite);
-            g.drawText(b.label, labelZone.withTop(labelZone.getY() + 10.5f).withHeight(13.0f).toNearestInt(), juce::Justification::centred);
         } else {
-            const float y0 = labelZone.getCentreY() - 10.5f;
-            g.setFont(makeCondensedFont(10.0f));
-            g.setColour(kSilkWhite);
-            g.drawText(b.label, labelZone.withY(y0).withHeight(12.0f).toNearestInt(), juce::Justification::centred);
+            // Compact upper sub-panel switches: jewel LED + crisp primary label + preserved subLabel on unified baseline
+            g.setFont(makeCondensedFont(9.6f));
+            g.setColour(ledLit ? kSilkWhite : kSilkWhite.withAlpha(0.92f));
+            g.drawText(b.label, labelZone.withTop(labelZone.getY() + 8.5f).withHeight(11.5f).toNearestInt(), juce::Justification::centred);
             if (b.subLabel.isNotEmpty()) {
-                g.setFont(makeCondensedFont(8.5f));
-                g.setColour(kSilkMuted);
-                g.drawText(b.subLabel, labelZone.withY(y0 + 11.0f).withHeight(11.0f).toNearestInt(), juce::Justification::centred);
+                g.setFont(makeCondensedFont(8.0f));
+                g.setColour(ledLit ? kPssMint.withAlpha(0.90f) : kSilkMuted);
+                g.drawText(b.subLabel, labelZone.withTop(labelZone.getY() + 19.5f).withHeight(10.5f).toNearestInt(), juce::Justification::centred);
             }
         }
     }
@@ -1920,7 +2058,12 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
     case CapStyle::DarkBar:
         topCol = juce::Colour(0xFF42474E);
         botCol = juce::Colour(0xFF282C31);
-        borderCol = juce::Colour(0xFF585F69);
+        borderCol = ledLit ? kPssMint.withAlpha(0.85f) : juce::Colour(0xFF585F69);
+        break;
+    case CapStyle::KeypadDark:
+        topCol = juce::Colour(0xFF3B4047);
+        botCol = juce::Colour(0xFF22262B);
+        borderCol = juce::Colour(0xFF525861);
         break;
     case CapStyle::EffectSwitch:
         topCol = juce::Colour(0xFF34393F);
@@ -1976,13 +2119,25 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
     g.setColour(juce::Colours::black.withAlpha(0.35f));
     g.drawHorizontalLine(static_cast<int>(r.getBottom() - 1.0f), r.getX() + 2.5f, r.getRight() - 2.5f);
 
-    if (b.labelAboveCap) {
+    if (b.labelAboveCap || b.blankCap) {
         // Subtle tactile concave center groove across molded Yamaha bar cap
         const auto dish = r.reduced(3.0f, 3.0f);
-        g.setColour(juce::Colours::black.withAlpha(0.10f));
+        g.setColour(juce::Colours::black.withAlpha(0.11f));
         g.fillRoundedRectangle(dish, 1.5f);
-        g.setColour(hovered ? kPssMint.withAlpha(0.95f) : borderCol.withAlpha(0.75f));
-        g.drawRoundedRectangle(r, corner, hovered ? 1.2f : 0.8f);
+        g.setColour(hovered ? kPssMint.withAlpha(0.95f) : borderCol.withAlpha(0.80f));
+        g.drawRoundedRectangle(r, corner, (hovered || (ledLit && b.cap == CapStyle::DarkBar)) ? 1.15f : 0.8f);
+        return;
+    }
+
+    if (isKeypad) {
+        // Signature 1988 Yamaha PortaSound warm-gold accent strip along top chamfer of 0..9 keycaps
+        g.setColour(kPssGold.withAlpha(hovered ? 0.96f : 0.78f));
+        g.fillRoundedRectangle(r.getX() + 5.0f, r.getY() + 3.5f, r.getWidth() - 10.0f, 2.2f, 1.0f);
+        g.setColour(hovered ? kPssGold.withAlpha(0.95f) : borderCol.withAlpha(0.80f));
+        g.drawRoundedRectangle(r, corner, hovered ? 1.15f : 0.85f);
+        g.setFont(makeSemiFont(18.0f));
+        g.setColour(textCol);
+        g.drawText(b.label, r.withTrimmedTop(4.0f).toNearestInt(), juce::Justification::centred);
         return;
     }
 
@@ -2063,6 +2218,51 @@ void PSS480Panel::drawPitchModWheels(juce::Graphics& g) const {
                     hoveredWheel_ == ActiveWheel::Pitch, activeWheel_ == ActiveWheel::Pitch, kSilkWhite);
     drawSingleWheel(g, modWheelRect_, modWheelUi_, false,
                     hoveredWheel_ == ActiveWheel::Mod, activeWheel_ == ActiveWheel::Mod, kPssMint);
+
+    // Live-illuminated 1988 Yamaha tapered modulation depth ramp beside the MOD wheel
+    const float rampTop = 551.0f;
+    const float rampBot = 675.0f;
+    juce::Path modRamp;
+    modRamp.startNewSubPath(124.5f, rampTop);
+    modRamp.lineTo(133.5f, rampTop);
+    modRamp.lineTo(128.0f, rampBot);
+    modRamp.closeSubPath();
+
+    g.setColour(juce::Colour(0xFF262B31));
+    g.fillPath(modRamp);
+
+    const float modClamped = std::clamp(modWheelUi_, 0.0f, 1.0f);
+    if (modClamped > 0.01f) {
+        const float fillY = rampBot - modClamped * (rampBot - rampTop);
+        g.saveState();
+        g.reduceClipRegion(juce::Rectangle<int>(123, static_cast<int>(std::floor(fillY)), 13,
+                                                static_cast<int>(std::ceil(rampBot - fillY + 1.0f))));
+        juce::ColourGradient activeGrad(kPssMint, 124.5f, rampTop,
+                                        kPssMint.darker(0.32f), 124.5f, rampBot, false);
+        g.setGradientFill(activeGrad);
+        g.fillPath(modRamp);
+        g.restoreState();
+    }
+    g.setColour(kSilkMuted.withAlpha(0.42f));
+    g.strokePath(modRamp, juce::PathStrokeType(0.7f));
+
+    // Bottom wheel telemetry readout (live percentage during drag/deflection, clean label at rest)
+    juce::String status = "PITCH BEND / CC1";
+    juce::Colour statusCol = kSilkMuted;
+    if (activeWheel_ == ActiveWheel::Pitch || std::fabs(pitchWheelUi_) > 0.01f) {
+        const int pbPct = static_cast<int>(std::lround(pitchWheelUi_ * 100.0f));
+        status = "PB " + juce::String(pbPct >= 0 ? "+" : "") + juce::String(pbPct) + "%";
+        if (modClamped > 0.01f) {
+            status += " | CC1 " + juce::String(static_cast<int>(std::lround(modClamped * 127.0f)));
+        }
+        statusCol = kSilkSilver;
+    } else if (activeWheel_ == ActiveWheel::Mod || modClamped > 0.01f) {
+        status = "PITCH | CC1 " + juce::String(static_cast<int>(std::lround(modClamped * 127.0f)));
+        statusCol = kPssMint.withAlpha(0.85f);
+    }
+    g.setFont(makeCondensedFont(8.5f));
+    g.setColour(statusCol);
+    g.drawText(status, 20, 690, 124, 12, juce::Justification::centred);
 }
 
 void PSS480Panel::drawSingleWheel(juce::Graphics& g, juce::Rectangle<float> r, float valueNorm,
@@ -2076,44 +2276,61 @@ void PSS480Panel::drawSingleWheel(juce::Graphics& g, juce::Rectangle<float> r, f
     g.setColour(slotBorder);
     g.drawRoundedRectangle(r.expanded(2.0f), 4.0f, 1.0f);
 
-    // Sculpted cylindrical wheel drum shading (strong 3D cylinder curve)
+    // Sculpted cylindrical wheel drum shading (strong 3D curved barrel lighting)
     const auto drum = r.reduced(2.5f, 3.0f);
-    juce::ColourGradient cylGrad(juce::Colour(0xFF0D0F12), drum.getX(), drum.getY(),
-                                 juce::Colour(0xFF0B0D0F), drum.getX(), drum.getBottom(), false);
-    cylGrad.addColour(0.20, juce::Colour(0xFF292D32));
-    cylGrad.addColour(0.45, hovered || active ? juce::Colour(0xFF474E56) : juce::Colour(0xFF3E434A));
-    cylGrad.addColour(0.55, hovered || active ? juce::Colour(0xFF40464E) : juce::Colour(0xFF373C42));
-    cylGrad.addColour(0.80, juce::Colour(0xFF22262B));
+    juce::ColourGradient cylGrad(juce::Colour(0xFF0B0D10), drum.getX(), drum.getY(),
+                                 juce::Colour(0xFF090B0D), drum.getX(), drum.getBottom(), false);
+    cylGrad.addColour(0.18, juce::Colour(0xFF272B31));
+    cylGrad.addColour(0.42, hovered || active ? juce::Colour(0xFF4C535C) : juce::Colour(0xFF424850));
+    cylGrad.addColour(0.54, hovered || active ? juce::Colour(0xFF414750) : juce::Colour(0xFF383E45));
+    cylGrad.addColour(0.82, juce::Colour(0xFF1F2328));
     g.setGradientFill(cylGrad);
     g.fillRoundedRectangle(drum, 2.5f);
 
-    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    // Subtle side edge bevel speculars
+    g.setColour(juce::Colours::white.withAlpha(0.11f));
     g.fillRect(drum.getX() + 1.0f, drum.getY() + 4.0f, 1.3f, drum.getHeight() - 8.0f);
-    g.setColour(juce::Colours::black.withAlpha(0.50f));
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
     g.fillRect(drum.getRight() - 2.3f, drum.getY() + 4.0f, 1.3f, drum.getHeight() - 8.0f);
 
-    // Center detent (0.0) lands directly on drum.getCentreY() (y=615) aligned with chassis tick
-    const float norm01 = isBipolar ? (0.5f - valueNorm * 0.42f) : (0.90f - valueNorm * 0.80f);
-    const float indicatorY = drum.getY() + drum.getHeight() * std::clamp(norm01, 0.08f, 0.92f);
+    // Cylindrical angular projection: center detent (0.0) maps to theta = 0 (drum center Y)
+    const float wheelAngle = isBipolar ? (-valueNorm * 0.96f) : (0.92f - valueNorm * 1.84f);
+    const float radius = drum.getHeight() * 0.54f;
+    const float cy = drum.getCentreY();
+    const float indicatorY = std::clamp(cy + std::sin(wheelAngle) * radius,
+                                        drum.getY() + 10.0f, drum.getBottom() - 10.0f);
 
     g.saveState();
     g.reduceClipRegion(drum.toNearestInt());
-    const float ribPhase = std::fmod((indicatorY - drum.getCentreY()), 5.5f);
-    for (float y = drum.getY() - 6.0f + ribPhase; y < drum.getBottom() + 6.0f; y += 5.5f) {
-        const float distFromCenter = std::abs(y - drum.getCentreY()) / (drum.getHeight() * 0.5f);
-        const float alpha = std::clamp(1.0f - distFromCenter * 0.65f, 0.16f, 1.0f);
-        g.setColour(juce::Colours::black.withAlpha(0.58f * alpha));
-        g.fillRect(drum.getX() + 2.0f, y, drum.getWidth() - 4.0f, 1.5f);
-        g.setColour(juce::Colours::white.withAlpha(0.12f * alpha));
-        g.fillRect(drum.getX() + 2.0f, y + 1.5f, drum.getWidth() - 4.0f, 1.0f);
+
+    // True 3D cosine-foreshortened serration ridges around the rotating Yamaha wheel drum
+    constexpr float kStepRad = 0.095f;
+    const float phaseOffset = std::fmod(wheelAngle, kStepRad);
+    for (float theta = -1.25f + phaseOffset; theta <= 1.25f; theta += kStepRad) {
+        const float cosT = std::cos(theta);
+        if (cosT <= 0.15f) continue;
+        const float ry = cy + std::sin(theta) * radius;
+        const float ribH = std::max(0.9f, 1.75f * cosT);
+        g.setColour(juce::Colours::black.withAlpha(0.62f * cosT));
+        g.fillRect(drum.getX() + 2.0f, ry, drum.getWidth() - 4.0f, ribH);
+        g.setColour(juce::Colours::white.withAlpha(0.15f * cosT));
+        g.fillRect(drum.getX() + 2.0f, ry + ribH, drum.getWidth() - 4.0f, std::max(0.7f, 0.95f * cosT));
     }
 
-    // Tactile sculpted thumb depression + luminous indicator bar
-    const juce::Rectangle<float> dish(drum.getX() + 2.5f, indicatorY - 5.5f, drum.getWidth() - 5.0f, 11.0f);
-    g.setColour(juce::Colour(0xFF101316).withAlpha(0.85f));
-    g.fillRoundedRectangle(dish, 2.0f);
+    // Sculpted concave finger-scoop notch + luminous center index bar
+    const juce::Rectangle<float> dish(drum.getX() + 2.0f, indicatorY - 6.0f, drum.getWidth() - 4.0f, 12.0f);
+    juce::ColourGradient dishGrad(juce::Colour(0xFF0B0D10).withAlpha(0.92f), dish.getX(), dish.getY(),
+                                  juce::Colour(0xFF2B3037).withAlpha(0.88f), dish.getX(), dish.getBottom(), false);
+    g.setGradientFill(dishGrad);
+    g.fillRoundedRectangle(dish, 2.2f);
+    g.setColour(juce::Colours::black.withAlpha(0.65f));
+    g.drawRoundedRectangle(dish, 2.2f, 0.8f);
 
-    g.setColour(barCol.withAlpha(active ? 1.0f : 0.94f));
+    if (active) {
+        g.setColour(barCol.withAlpha(0.28f));
+        g.fillRoundedRectangle(drum.getX() + 3.5f, indicatorY - 2.6f, drum.getWidth() - 7.0f, 5.2f, 2.0f);
+    }
+    g.setColour(barCol.withAlpha(active ? 1.0f : 0.95f));
     g.fillRoundedRectangle(drum.getX() + 4.5f, indicatorY - 1.5f, drum.getWidth() - 9.0f, 3.0f, 1.2f);
     g.restoreState();
 }
@@ -2126,40 +2343,58 @@ void PSS480Panel::drawKeyboard(juce::Graphics& g) const {
     g.setColour(juce::Colour(0xFF333840));
     g.drawRoundedRectangle(keyboardWellRect_, 5.0f, 0.9f);
 
-    // Authentic 1988 PSS-480 two-tier silkscreen lip: section divider above, chord note letters directly over C2..G3
+    // Authentic 1988 PSS-480 two-tier silkscreen lip: unified top baseline (y=519..529), key-aligned lower row (y=530..539)
     if (whiteKeys_.size() > 12) {
         const float splitX = whiteKeys_[12].rect.getX() - 1.0f;
         g.setColour(kSilkWhite.withAlpha(0.75f));
-        g.fillRect(splitX, 521.0f, 1.2f, 17.0f);
+        g.fillRect(splitX, 521.0f, 1.2f, 17.5f);
 
-        g.setFont(makeCondensedFont(8.2f));
-        g.setColour(kPssMint.withAlpha(0.92f));
-        g.drawText("AUTO ACCOMPANIMENT SECTION <", static_cast<int>(splitX - 156.0f), 520, 150, 10, juce::Justification::centredRight);
+        // Crisp vector left/right split arrows flanking the divider
+        juce::Path leftTri;
+        leftTri.addTriangle(splitX - 9.5f, 524.5f, splitX - 4.5f, 521.9f, splitX - 4.5f, 527.1f);
+        g.setColour(kPssMint);
+        g.fillPath(leftTri);
+
+        juce::Path rightTri;
+        rightTri.addTriangle(splitX + 10.5f, 524.5f, splitX + 5.5f, 521.9f, splitX + 5.5f, 527.1f);
         g.setColour(kSilkWhite);
-        g.drawText("> MELODY SECTION   |   QWERTY Z-M / Q-I   [ ] OCTAVE", static_cast<int>(splitX + 6.0f), 520, 290, 10,
-                   juce::Justification::centredLeft);
+        g.fillPath(rightTri);
+
+        g.setFont(makeCondensedFont(8.4f));
+        g.setColour(kPssMint.withAlpha(0.92f));
+        g.drawText("AUTO ACCOMPANIMENT SECTION", static_cast<int>(splitX - 158.0f), 519, 145, 10, juce::Justification::centredRight);
+        g.setColour(kSilkWhite);
+        g.drawText("MELODY SECTION", static_cast<int>(splitX + 14.0f), 519, 94, 10, juce::Justification::centredLeft);
+
+        g.setColour(kSilkMuted);
+        g.drawText("QWERTY Z-M / Q-I   [ ] OCTAVE", 785, 519, 178, 10, juce::Justification::centred);
     }
 
-    // Chord note markers aligned cleanly along lower lip directly above Auto Accompaniment keys (C2..G3)
-    g.setFont(makeCondensedFont(8.2f));
+    // Key-tracking legend right-aligned on the exact same top baseline (y=519..529)
+    g.setFont(makeCondensedFont(8.4f));
+    drawRoundJewelLed(g, 1148.0f, 524.5f, 2.3f, true, kPssCoral);
+    g.setColour(kSilkSilver);
+    g.drawText("PLAYED", 1154, 519, 46, 10, juce::Justification::centredLeft);
+    drawRoundJewelLed(g, 1210.0f, 524.5f, 2.3f, true, kPssMint);
+    g.drawText("YM3420 FM", 1216, 519, 76, 10, juce::Justification::centredLeft);
+
+    // Lower lip row (y=530..539): chord root letters over C2..G3 and per-key percussion silkscreen over E5..C6
+    g.setFont(makeCondensedFont(8.0f));
     g.setColour(kSilkSilver);
     static constexpr const char* kAccompNotes[12] = { "C", "D", "E", "F", "G", "A", "B", "C", "D", "E", "F", "G" };
     for (int i = 0; i < 12 && i < static_cast<int>(whiteKeys_.size()); ++i) {
         const auto& wk = whiteKeys_[i];
-        g.drawText(kAccompNotes[i], static_cast<int>(wk.rect.getX()), 529, static_cast<int>(wk.rect.getWidth()), 10,
+        g.drawText(kAccompNotes[i], static_cast<int>(wk.rect.getX()), 530, static_cast<int>(wk.rect.getWidth()), 9,
                    juce::Justification::centred);
     }
 
-    // Percussion micro-labels above top octave + key tracking legend on far right
-    g.setFont(makeCondensedFont(8.5f));
     g.setColour(kSilkMuted);
-    g.drawText("RIM   SNR   KICK   CHH   OHH   TOM   CYM", 936, 524, 198, 12, juce::Justification::centred);
-
-    drawRoundJewelLed(g, 1148.0f, 530.0f, 2.5f, true, kPssCoral);
-    g.setColour(kSilkSilver);
-    g.drawText("PLAYED", 1154, 524, 48, 12, juce::Justification::centredLeft);
-    drawRoundJewelLed(g, 1212.0f, 530.0f, 2.5f, true, kPssMint);
-    g.drawText("YM3420 FM", 1218, 524, 78, 12, juce::Justification::centredLeft);
+    static constexpr const char* kKeyPercLabels[7] = { "RIM", "SNR", "BD", "CHH", "OHH", "TOM", "CYM" };
+    for (int i = 0; i < 7 && (22 + i) < static_cast<int>(whiteKeys_.size()); ++i) {
+        const auto& wk = whiteKeys_[22 + i];
+        g.drawText(kKeyPercLabels[i], static_cast<int>(wk.rect.getX()), 530, static_cast<int>(wk.rect.getWidth()), 9,
+                   juce::Justification::centred);
+    }
 
     // Authentic deep burgundy-crimson keybed felt strip + shadow
     g.setColour(juce::Colour(0xFF7B1B22));
@@ -2173,7 +2408,7 @@ void PSS480Panel::drawKeyboard(juce::Graphics& g) const {
         if (n >= 36 && n <= 84) fmSounding[n - 36] = true;
     }
 
-    // 29 Warm vintage-ivory sculpted white keys with subtle specular left highlight & translucent active tint
+    // 29 Warm vintage-ivory sculpted white keys with tasteful translucent coral-rose / mint-teal press illumination
     for (const auto& k : whiteKeys_) {
         const int idx = k.midiNote - 36;
         const bool userDown = telemetry_.activeKeys[idx] || (k.midiNote == mouseHeldMidiNote_);
@@ -2188,13 +2423,13 @@ void PSS480Panel::drawKeyboard(juce::Graphics& g) const {
         juce::Colour botC(0xFFE3DEC8);
         juce::Colour lipC(0xFFC2BCA6);
         if (userDown) {
-            topC = juce::Colour(0xFFFCE2E7);
-            botC = juce::Colour(0xFFE56480);
-            lipC = juce::Colour(0xFFAC2B47);
+            topC = juce::Colour(0xFFFBF0F2);
+            botC = juce::Colour(0xFFE691A2);
+            lipC = juce::Colour(0xFFC24A64);
         } else if (fmDown) {
-            topC = juce::Colour(0xFFDCF9F4);
-            botC = juce::Colour(0xFF53C9B7);
-            lipC = juce::Colour(0xFF28897A);
+            topC = juce::Colour(0xFFE6FAF6);
+            botC = juce::Colour(0xFF7FD9CB);
+            lipC = juce::Colour(0xFF359E8E);
         } else if (hovered) {
             topC = juce::Colour(0xFFFFFDF7);
             botC = juce::Colour(0xFFEEEAD9);
@@ -2207,14 +2442,20 @@ void PSS480Panel::drawKeyboard(juce::Graphics& g) const {
         g.setColour(lipC);
         g.fillRoundedRectangle(frontLip, 2.2f);
 
+        // Crisp active-key bottom indicator bar for immediate visibility in DAW sessions
+        if (userDown || fmDown) {
+            g.setColour(userDown ? kPssCoral : kPssMint);
+            g.fillRoundedRectangle(kr.getX() + 5.0f, frontLip.getY() + 2.0f, kr.getWidth() - 10.0f, 3.0f, 1.2f);
+        }
+
         // Subtle left-edge ivory specular highlight
         g.setColour(juce::Colours::white.withAlpha(userDown ? 0.25f : 0.45f));
         g.fillRect(kr.getX() + 1.2f, kr.getY() + 2.0f, 1.2f, mainFace.getHeight() - 4.0f);
 
-        juce::ColourGradient topSh(juce::Colours::black.withAlpha(0.26f), kr.getX(), kr.getY(),
-                                   juce::Colours::transparentBlack, kr.getX(), kr.getY() + 11.0f, false);
+        juce::ColourGradient topSh(juce::Colours::black.withAlpha(userDown ? 0.34f : 0.26f), kr.getX(), kr.getY(),
+                                   juce::Colours::transparentBlack, kr.getX(), kr.getY() + 12.0f, false);
         g.setGradientFill(topSh);
-        g.fillRect(kr.withHeight(11.0f));
+        g.fillRect(kr.withHeight(12.0f));
 
         g.setColour(juce::Colour(0xFF15171A));
         g.drawRoundedRectangle(kr, 2.8f, 0.85f);
@@ -2222,7 +2463,7 @@ void PSS480Panel::drawKeyboard(juce::Graphics& g) const {
         if (k.midiNote % 12 == 0) {
             const int oct = (k.midiNote / 12) - 1;
             g.setFont(makeCondensedFont(10.0f));
-            g.setColour(userDown ? kSilkWhite : juce::Colour(0xFF5D636B));
+            g.setColour(userDown ? juce::Colour(0xFF5A1727) : juce::Colour(0xFF5D636B));
             g.drawText("C" + juce::String(oct),
                        mainFace.withTop(mainFace.getBottom() - 18.0f).withHeight(14.0f).toNearestInt(),
                        juce::Justification::centred);
