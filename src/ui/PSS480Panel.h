@@ -10,14 +10,17 @@ namespace pss480ui {
 
 class PSS480Panel : public juce::Component {
 public:
-    static constexpr int kLogicalW = 1240;
-    static constexpr int kLogicalH = 680;
+    static constexpr int kLogicalW = 1320;
+    static constexpr int kLogicalH = 720;
 
     explicit PSS480Panel(OpenPSS480AudioProcessor& processor);
     ~PSS480Panel() override;
 
     void refreshTelemetry();
     void showStatusToast(const juce::String& message, bool isError = false);
+
+    // Optional headless preview override used by OpenPSS480Shot --demo-ui when proprietary ROMs are absent.
+    void setPreviewTelemetry(const OpenPSS480AudioProcessor::Telemetry& preview, bool enabled);
 
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
@@ -26,6 +29,8 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
 
@@ -45,12 +50,14 @@ private:
         ResetHw         // Warm/Factory reset menu
     };
 
-    enum class Accent {
-        Slate,
-        Crimson,
-        Teal,
-        Amber,
-        Silver
+    enum class CapStyle {
+        HeaderDark,     // Slim top VSTi utility button
+        DarkBar,        // Matte charcoal 1988 Yamaha micro-bar keycap (Synth, Param, MIDI, Keypad)
+        LightGrey,      // Iconic cool light-grey Yamaha rectangular cap (Auto Accomp, Sync, Banks, Value)
+        CoralRed,       // Iconic coral-magenta cap (START/STOP, STORE)
+        WarmGold,       // Iconic golden-yellow cap (INTRO/FILL/ENDING, DEMO, STYLE)
+        MintTeal,       // Iconic Yamaha mint-teal cap (VOICE, ACCOMP)
+        EffectSwitch    // Sleek dark switch paired with side red jewel LED
     };
 
     enum class IconGlyph {
@@ -58,24 +65,25 @@ private:
         ChevronDown,
         ArrowLeft,
         ArrowRight,
-        TriangleDown,
-        TriangleUp,
-        PlayStop,
+        Minus,
+        Plus,
         NoteChord
     };
 
     struct TactileButton {
-        juce::Rectangle<float> bounds;
+        juce::Rectangle<float> bounds;   // Full clickable hit target (includes silkscreen label + cap)
+        juce::Rectangle<float> capRect;  // Molded physical Yamaha keycap rect (empty => uses bounds)
         juce::String label;
         juce::String subLabel;
         ButtonKind kind = ButtonKind::PanelMatrix;
-        Accent accent = Accent::Slate;
+        CapStyle cap = CapStyle::DarkBar;
         IconGlyph icon = IconGlyph::None;
         int row = -1;
         int col = -1;
         int ledLatchIdx = -1; // 0..11, -2=Symphonic, -3=StoreArmed, -4=UserBank, -5=RhythmRun
         uint8_t ledBitMask = 0;
         bool momentaryHold = false;
+        bool labelAboveCap = false; // Authentic 1988 PSS-480 silkscreen printed on chassis above slim bar cap
     };
 
     struct KeyRect {
@@ -84,33 +92,55 @@ private:
         juce::Rectangle<float> rect;
     };
 
-    class MachinedKnobLookAndFeel : public juce::LookAndFeel_V4 {
+    enum class ActiveWheel {
+        None,
+        Pitch,
+        Mod
+    };
+
+    class HardwareSliderLookAndFeel : public juce::LookAndFeel_V4 {
     public:
-        void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
-                              float sliderPosProportional, float rotaryStartAngle,
-                              float rotaryEndAngle, juce::Slider& slider) override;
-        void drawButtonBackground(juce::Graphics& g, juce::Button& button,
-                                  const juce::Colour& backgroundColour,
-                                  bool shouldDrawButtonAsHighlighted,
-                                  bool shouldDrawButtonAsDown) override;
+        void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                              float sliderPos, float minSliderPos, float maxSliderPos,
+                              juce::Slider::SliderStyle style, juce::Slider& slider) override;
+        void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
+                              bool shouldDrawButtonAsHighlighted,
+                              bool shouldDrawButtonAsDown) override;
     };
 
     OpenPSS480AudioProcessor& processor_;
     OpenPSS480AudioProcessor::Telemetry telemetry_{};
+    bool previewTelemetryActive_ = false;
+    OpenPSS480AudioProcessor::Telemetry previewTelemetry_{};
 
-    // Pre-rendered static matte ABS + brushed anodized chassis plate for fast crisp rendering
+    // Embedded SIL OFL typefaces owned by the panel instance (avoids DLL unload static teardown hazards)
+    juce::Typeface::Ptr faceCondensed_;
+    juce::Typeface::Ptr faceSemiCondensed_;
+    juce::Typeface::Ptr faceLogo_;
+
+    // Pre-rendered matte ABS chassis, horizontal speaker louvers, and static silkscreen graphics
     juce::Image chassisCache_;
 
     std::vector<TactileButton> buttons_;
     std::vector<KeyRect> whiteKeys_;
     std::vector<KeyRect> blackKeys_;
     juce::Rectangle<float> keyboardWellRect_;
+    juce::Rectangle<float> pitchWheelRect_;
+    juce::Rectangle<float> modWheelRect_;
+    juce::Rectangle<float> voiceReadoutHitRect_;
+    juce::Rectangle<float> rhythmReadoutHitRect_;
 
-    // Interactive hover / press state
+    // Interactive state
     int hoveredBtnIdx_ = -1;
     int pressedBtnIdx_ = -1;
     int mouseHeldMidiNote_ = -1;
     int hoveredMidiNote_ = -1;
+    ActiveWheel activeWheel_ = ActiveWheel::None;
+    ActiveWheel hoveredWheel_ = ActiveWheel::None;
+    float wheelDragStartY_ = 0.0f;
+    float wheelDragStartVal_ = 0.0f;
+    float pitchWheelUi_ = 0.0f;
+    float modWheelUi_ = 0.0f;
     bool storeArmed_ = false;
     int storeArmTicks_ = 0;
 
@@ -119,24 +149,28 @@ private:
     bool toastIsError_ = false;
     int toastTicks_ = 0;
 
-    // Smooth visual peaks for LEDs & drum pads
+    // Smooth visual peaks for meters & RYP7 drum lamps
     std::array<float, 11> drumGlow_{};
     float smoothMeterL_ = 0.0f;
     float smoothMeterR_ = 0.0f;
     int animFrame_ = 0;
 
-    // APVTS Studio Mixer Controls (declared before attachments!)
-    MachinedKnobLookAndFeel knobLaf_;
+    // APVTS authentic horizontal slide controls (declared before attachments)
+    HardwareSliderLookAndFeel sliderLaf_;
     juce::Slider masterSlider_;
     juce::Slider fmSlider_;
     juce::Slider drumSlider_;
-    juce::TextButton lpfButton_;
+    juce::ToggleButton lpfSwitch_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> fmAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> drumAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lpfAttach_;
 
     std::unique_ptr<juce::FileChooser> fileChooser_;
+
+    juce::Font makeCondensedFont(float height) const;
+    juce::Font makeSemiFont(float height) const;
+    juce::Font makeLogoFont(float height) const;
 
     void buildChassisCache();
     void buildLayout();
@@ -145,6 +179,7 @@ private:
 
     int hitTestButton(juce::Point<float> p) const;
     int hitTestKey(juce::Point<float> p) const;
+    ActiveWheel hitTestWheel(juce::Point<float> p) const;
     bool isButtonLedLit(const TactileButton& b) const;
 
     void handleButtonDown(int idx);
@@ -154,19 +189,21 @@ private:
     void openRomChooser();
     void openResetMenu();
 
-    // High-craft vector renderers
     void drawTopHeaderDynamic(juce::Graphics& g) const;
-    void drawSpeakerDynamic(juce::Graphics& g, juce::Rectangle<float> r, float level, bool isLeft) const;
+    void drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawSpeakerDynamic(juce::Graphics& g, juce::Rectangle<float> r, float level) const;
     void drawDisplayBay(juce::Graphics& g) const;
     void drawSevenSegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask, bool showDp) const;
-    void drawOscilloscopeAndFm(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) const;
     void drawMiniWaveIcon(juce::Graphics& g, juce::Rectangle<float> r, uint8_t waveIdx, juce::Colour col) const;
-    void drawRyp7AndStatus(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawOscilloscope(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawRyp7Matrix(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawHardwareStatusDeck(juce::Graphics& g, juce::Rectangle<float> r) const;
     void drawTactileButton(juce::Graphics& g, const TactileButton& b, bool hovered, bool pressed) const;
-    void drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawPitchModWheels(juce::Graphics& g) const;
+    void drawSingleWheel(juce::Graphics& g, juce::Rectangle<float> r, float valueNorm,
+                         bool isBipolar, bool hovered, bool active, juce::Colour barCol) const;
     void drawKeyboard(juce::Graphics& g) const;
-
-    static juce::Colour accentColour(Accent a);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PSS480Panel)
 };

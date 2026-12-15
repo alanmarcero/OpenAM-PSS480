@@ -295,6 +295,33 @@ void OpenPSS480AudioProcessor::setKeyboardNote(int midiNote, bool down) {
     enqueueCmd(std::move(cmd));
 }
 
+void OpenPSS480AudioProcessor::setPitchWheel(float bipolarMinus1ToPlus1) {
+    const float clamped = std::clamp(bipolarMinus1ToPlus1, -1.0f, 1.0f);
+    pitchWheelNorm_.store(clamped);
+
+    // Drive both Gate Array ADC ($1810, 0..127 centered at 64) and YM3420 MIDI Pitch Bend (0xE0)
+    // so pitch bend works in both local keyboard mode and MIDI sound-source mode.
+    const int adc7 = std::clamp(static_cast<int>(std::lround(64.0f + clamped * 63.0f)), 0, 127);
+    const int bend14 = std::clamp(static_cast<int>(std::lround(8192.0f + clamped * 8191.0f)), 0, 16383);
+
+    PendingCmd cmd;
+    cmd.type = PendingCmd::Type::PitchWheel;
+    cmd.a = adc7;
+    cmd.b = bend14;
+    enqueueCmd(std::move(cmd));
+}
+
+void OpenPSS480AudioProcessor::setModWheel(float unipolar0To1) {
+    const float clamped = std::clamp(unipolar0To1, 0.0f, 1.0f);
+    modWheelNorm_.store(clamped);
+
+    const int cc1Val = std::clamp(static_cast<int>(std::lround(clamped * 127.0f)), 0, 127);
+    PendingCmd cmd;
+    cmd.type = PendingCmd::Type::ModWheel;
+    cmd.a = cc1Val;
+    enqueueCmd(std::move(cmd));
+}
+
 void OpenPSS480AudioProcessor::sendTestChord() {
     // Audition a lush Cmaj9 chord straight through the YM3420 MIDI UART
     const int notes[4] = { 48, 60, 64, 67 };
@@ -416,12 +443,29 @@ void OpenPSS480AudioProcessor::processPendingCommands(int numSamples) {
             board_.setKeyDown(c.a, c.flag);
             if (c.a >= 36 && c.a <= 84) uiActiveKeys_[c.a - 36].store(c.flag);
             break;
+        case PendingCmd::Type::PitchWheel: {
+            board_.setPitchWheel(static_cast<uint8_t>(c.a & 0x7F));
+            const uint8_t pbMsg[3] = {
+                0xE0,
+                static_cast<uint8_t>(c.b & 0x7F),
+                static_cast<uint8_t>((c.b >> 7) & 0x7F)
+            };
+            board_.sendMidiBytes(pbMsg, 3);
+            break;
+        }
+        case PendingCmd::Type::ModWheel: {
+            const uint8_t modMsg[3] = { 0xB0, 0x01, static_cast<uint8_t>(c.a & 0x7F) };
+            board_.sendMidiBytes(modMsg, 3);
+            break;
+        }
         case PendingCmd::Type::MidiBytes:
             board_.sendMidiBytes(c.midi.data(), c.midi.size());
             break;
         case PendingCmd::Type::Reset:
             warmBootLocked(!c.flag);
             for (auto& k : uiActiveKeys_) k.store(false);
+            pitchWheelNorm_.store(0.0f);
+            modWheelNorm_.store(0.0f);
             break;
         }
     }
@@ -499,6 +543,13 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             } else if (msg.isNoteOff()) {
                 const int n = msg.getNoteNumber();
                 if (n >= 36 && n <= 84) uiActiveKeys_[n - 36].store(false);
+            } else if (msg.isPitchWheel()) {
+                const float norm = std::clamp((static_cast<float>(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f, -1.0f, 1.0f);
+                pitchWheelNorm_.store(norm);
+                const int adc7 = std::clamp(static_cast<int>(std::lround(64.0f + norm * 63.0f)), 0, 127);
+                board_.setPitchWheel(static_cast<uint8_t>(adc7));
+            } else if (msg.isController() && msg.getControllerNumber() == 1) {
+                modWheelNorm_.store(std::clamp(static_cast<float>(msg.getControllerValue()) / 127.0f, 0.0f, 1.0f));
             } else if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
                 for (auto& k : uiActiveKeys_) k.store(false);
             }
@@ -602,6 +653,8 @@ OpenPSS480AudioProcessor::Telemetry OpenPSS480AudioProcessor::getTelemetry() con
     t.waveLoaded = waveLoaded_.load();
     t.meterL = peakMeterL_.load();
     t.meterR = peakMeterR_.load();
+    t.pitchWheel = pitchWheelNorm_.load();
+    t.modWheel = modWheelNorm_.load();
     for (int i = 0; i < 49; ++i) t.activeKeys[i] = uiActiveKeys_[i].load();
 
     std::lock_guard<std::mutex> lock(boardMutex_);

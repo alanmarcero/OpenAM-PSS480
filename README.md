@@ -39,9 +39,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered 65C0
 
 ## Front panel and screenshots
 
-- Dual 2-digit Voice/Rhythm and 3-digit Tempo/Digital Synth red 7-segment LEDs paired with catalog readouts for all 100 factory FM voices, 5 User Synth Banks, and 100 Rhythm styles.
-- Live cyan oscilloscope, real-time 2-op FM signal flow (`OP1 MOD -> OP2 CAR`) with operator waveform previews and envelope bars, 12-voice FM polyphony bar, and 11-pad RYP7 PCM drum monitor.
-- Playable 49-key (`C2-C6`) keybed with mouse glissando, QWERTY playback (`Z-M`, `Q-I`, `[`/`]` octave shift), bidirectional MIDI UART I/O, and dual-color key tracking (played/DAW notes vs live YM3420 FM notes from Demo Song or Auto-Accompaniment).
+- Authentic 1988 Yamaha PortaSound PSS-480 "Music Station" front panel in matte charcoal ABS, wide horizontal louvered stereo speaker grilles, smoked piano-black glass fascia, color-coded tactile bar switches (mint-teal `VOICE`/`ACCOMP`, warm-gold `STYLE`/`INTRO`/`FILL`/`ENDING`/`DEMO`, coral-red `START/STOP`/`STORE`, cool-grey `AUTO ACCOMPANIMENT`/`BANKS`), and grooved horizontal `ANALOG LPF`, `MASTER VOL`, `FM LEVEL`, and `DRUM LEVEL` slide controls.
+- Slanted red 3-digit Tempo/Digital Synth and 2-digit Voice/Style 7-segment LEDs paired with clickable catalog readouts (100 factory FM voices, 5 User Synth Banks, 100 Rhythm styles), live mint-teal oscilloscope, real-time 2-op FM signal flow (`OP1 MOD -> OP2 CAR`) with 12-voice polyphony bar, and 11-pad RYP7 PCM drum monitor.
+- Recessed Yamaha-style serrated **Pitch Bend** (spring-loaded, driving Gate Array ADC `$1810` + MIDI Pitch Bend) and **Modulation** (`CC 1`) wheels beside a playable 49-key (`C2-C6`) vintage ivory keybed with mouse glissando, QWERTY playback (`Z-M`, `Q-I`, `[`/`]` octave shift), bidirectional MIDI UART I/O, and dual-color key tracking (played/DAW notes vs live YM3420 FM notes).
 
 Digital Synthesizer edit mode (`Voice 73 Synth Brass 2`, `6.07 WAVE/FB`, Vibrato + Sustain + Symphonic):
 

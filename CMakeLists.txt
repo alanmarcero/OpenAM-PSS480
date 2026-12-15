@@ -84,6 +84,11 @@ if(PSS480_BUILD_PLUGIN)
         LV2URI "https://github.com/alanmarcero/OpenAM-PSS480"
         MICROPHONE_PERMISSION_ENABLED FALSE)
 
+    juce_add_binary_data(OpenPSS480Data SOURCES
+        fonts/ArchivoCondensed-Bold.ttf
+        fonts/ArchivoSemiCondensed-Bold.ttf
+        fonts/Michroma-Regular.ttf)
+
     set(PSS480_PLUGIN_SOURCES
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
@@ -100,6 +105,7 @@ if(PSS480_BUILD_PLUGIN)
     target_link_libraries(OpenPSS480
         PRIVATE
             pss480_core
+            OpenPSS480Data
             juce::juce_audio_utils
         PUBLIC
             juce::juce_recommended_config_flags)
@@ -120,6 +126,7 @@ if(PSS480_BUILD_PLUGIN)
             JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(OpenPSS480Shot PRIVATE
             pss480_core
+            OpenPSS480Data
             juce::juce_audio_utils
             juce::juce_audio_processors
             juce::juce_recommended_config_flags)

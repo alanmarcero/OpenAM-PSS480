@@ -1,4 +1,4 @@
-// Headless UI screenshot generator and real JUCE VST3 host validation tool for OpenPSS480.
+// Headless UI screenshot generator and real JUCE VST3 host validation tool for OpenAM-PSS480.
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -9,6 +9,11 @@
 #include <memory>
 
 namespace {
+
+// Standard 7-segment bitmask encoding matching PSS-480 gate array display latches ($1803..$1809)
+constexpr uint8_t kSegDigit[10] = {
+    0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F
+};
 
 bool saveComponentPng(juce::Component& comp, const juce::String& relPath) {
     juce::Image img(juce::Image::ARGB, comp.getWidth(), comp.getHeight(), true);
@@ -31,6 +36,226 @@ bool saveComponentPng(juce::Component& comp, const juce::String& relPath) {
                 img.getWidth(), img.getHeight(), outFile.getFullPathName().toRawUTF8(),
                 ok ? "OK" : "FAIL");
     return ok;
+}
+
+void fillSynthScope(std::array<float, 256>& scope, float freqA, float modDepth, float modRatio, float phaseShift) {
+    constexpr float kTwoPi = 6.28318530718f;
+    for (int i = 0; i < 256; ++i) {
+        const float t = static_cast<float>(i) / 256.0f;
+        const float mod = std::sin(kTwoPi * freqA * modRatio * t + phaseShift);
+        const float car = std::sin(kTwoPi * freqA * t + modDepth * mod);
+        const float sub = 0.25f * std::sin(kTwoPi * (freqA * 0.5f) * t);
+        scope[i] = std::clamp((car * 0.62f + sub) * 0.92f, -1.0f, 1.0f);
+    }
+}
+
+void setMidiNoteFmVoice(pss480::YM3420Fm::VoiceTelemetry& v, int midiNote, uint8_t modWave, uint8_t carWave,
+                        uint8_t modMul, uint8_t carMul, uint8_t modTl, uint8_t carTl, uint8_t fb,
+                        float modEnv, float carEnv) {
+    const double freq = 440.0 * std::pow(2.0, (midiNote - 69) / 12.0);
+    const double inc = freq * static_cast<double>(1u << 23) / pss480::YM3420Fm::kSampleRateHz;
+    uint8_t blk = 0;
+    double fn = inc;
+    while (fn > 8191.0 && blk < 7) {
+        fn *= 0.5;
+        ++blk;
+    }
+    v.keyOn = true;
+    v.fnum = static_cast<uint16_t>(std::clamp(std::lround(fn), 1l, 8191l));
+    v.block = blk;
+    v.feedback = fb;
+    v.modWave = modWave;
+    v.carWave = carWave;
+    v.modMul = modMul;
+    v.carMul = carMul;
+    v.modTl = modTl;
+    v.carTl = carTl;
+    v.modEnvLevel = modEnv;
+    v.carEnvLevel = carEnv;
+    v.outputLevel = carEnv * 0.8f;
+}
+
+int renderDemoUiSnapshots() {
+    OpenPSS480AudioProcessor proc;
+    proc.setPlayConfigDetails(0, 2, 48000.0, 512);
+    proc.prepareToPlay(48000.0, 512);
+
+    std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
+        static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+    ed->setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
+
+    // 1. Hero & Preview Shot: Voice 00 Synth Brass + Tempo 120 + Stereo Symphonic + Cmaj9 chord
+    OpenPSS480AudioProcessor::Telemetry hero{};
+    hero.pgmLoaded = true;
+    hero.waveLoaded = true;
+    hero.voiceNumber = 0;
+    hero.rhythmNumber = 0;
+    hero.tempoBpm = 120;
+    hero.stereoSymphonic = true;
+    hero.activeFmVoices = 5;
+    hero.meterL = 0.62f;
+    hero.meterR = 0.58f;
+    hero.pitchWheel = 0.0f;
+    hero.modWheel = 0.28f;
+    hero.latches[1] = static_cast<uint8_t>(kSegDigit[0] | 0x80); // Voice LED + '0'
+    hero.latches[0] = kSegDigit[0];                              // '0'
+    hero.latches[6] = kSegDigit[1];                              // '1'
+    hero.latches[5] = kSegDigit[2];                              // '2'
+    hero.latches[4] = kSegDigit[0];                              // '0'
+    hero.latches[8] = 0x20;                                      // ABC OFF
+    hero.latches[10] = 0x10;                                     // Stereo Symphonic LED
+    hero.latches[11] = 0x04;                                     // Accomp ON
+    const int heroNotes[5] = { 48, 60, 64, 67, 71 };
+    for (int i = 0; i < 5; ++i) {
+        hero.activeKeys[heroNotes[i] - 36] = true;
+        setMidiNoteFmVoice(hero.fmVoices[i], heroNotes[i], 0, 0, 1, 1, 27, 24, 7, 0.72f, 0.88f);
+    }
+    fillSynthScope(hero.scope, 3.0f, 1.35f, 2.0f, 0.4f);
+
+    ed->panel().setPreviewTelemetry(hero, true);
+    const bool okHero = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png");
+    const bool okPrev = saveComponentPng(*ed, "docs/screenshots/preview.png");
+
+    // 2. Digital Synthesizer Edit Shot: Voice 73 Synth Brass 2 + 6.07 WAVE/FB + Vibrato + Sustain + Symphonic
+    OpenPSS480AudioProcessor::Telemetry edit{};
+    edit.pgmLoaded = true;
+    edit.waveLoaded = true;
+    edit.voiceNumber = 73;
+    edit.rhythmNumber = 0;
+    edit.tempoBpm = 120;
+    edit.synthParam = 6;
+    edit.stereoSymphonic = true;
+    edit.activeFmVoices = 4;
+    edit.meterL = 0.56f;
+    edit.meterR = 0.60f;
+    edit.pitchWheel = 0.34f;
+    edit.modWheel = 0.64f;
+    edit.latches[1] = static_cast<uint8_t>(kSegDigit[7] | 0x80); // Voice LED + '7'
+    edit.latches[0] = kSegDigit[3];                              // '3'
+    edit.latches[6] = static_cast<uint8_t>(kSegDigit[6] | 0x80); // '6.' (DP lit = synth edit!)
+    edit.latches[5] = kSegDigit[0];                              // '0'
+    edit.latches[4] = kSegDigit[7];                              // '7'
+    edit.latches[8] = 0x20;
+    edit.latches[10] = 0x13;                                     // Vibrato + Sustain + Symphonic
+    edit.latches[11] = 0x04;
+    const int editNotes[4] = { 53, 65, 69, 72 };
+    for (int i = 0; i < 4; ++i) {
+        edit.activeKeys[editNotes[i] - 36] = true;
+        setMidiNoteFmVoice(edit.fmVoices[i + 5], editNotes[i], 2, 1, 3, 1, 34, 15, 7, 0.64f, 0.92f);
+    }
+    fillSynthScope(edit.scope, 2.5f, 2.1f, 3.0f, 1.1f);
+
+    ed->panel().setPreviewTelemetry(edit, true);
+    const bool okEdit = saveComponentPng(*ed, "docs/screenshots/pss480-synth-edit.png");
+
+    // 3. Rhythm & Demo Live Shot: 124 BPM + Demo Song + RYP7 PCM drums + live FM keyboard tracking
+    OpenPSS480AudioProcessor::Telemetry live{};
+    live.pgmLoaded = true;
+    live.waveLoaded = true;
+    live.voiceNumber = 73;
+    live.rhythmNumber = 99;
+    live.tempoBpm = 124;
+    live.rhythmPlaying = true;
+    live.stereoSymphonic = true;
+    live.activeFmVoices = 4;
+    live.activeDrumMask = (1u << 0) | (1u << 2) | (1u << 9);     // RIM + CHH + KICK
+    live.meterL = 0.74f;
+    live.meterR = 0.78f;
+    live.pitchWheel = 0.0f;
+    live.modWheel = 0.18f;
+    live.latches[1] = kSegDigit[9];
+    live.latches[0] = static_cast<uint8_t>(kSegDigit[9] | 0x80); // Rhythm LED + '9'
+    live.latches[6] = kSegDigit[1];                              // '1'
+    live.latches[5] = kSegDigit[2];                              // '2'
+    live.latches[4] = kSegDigit[4];                              // '4'
+    live.latches[8] = 0x40;                                      // Single Finger ABC
+    live.latches[10] = 0x10;                                     // Symphonic
+    live.latches[11] = 0x04;                                     // Accomp ON
+    const int fmNotes[4] = { 43, 55, 59, 64 };
+    for (int i = 0; i < 4; ++i) {
+        setMidiNoteFmVoice(live.fmVoices[i + 8], fmNotes[i], 0, 0, 1, 1, 22, 20, 4, 0.80f, 0.86f);
+    }
+    fillSynthScope(live.scope, 4.0f, 0.95f, 1.5f, 0.2f);
+
+    ed->panel().setPreviewTelemetry(live, true);
+    const bool okLive = saveComponentPng(*ed, "docs/screenshots/pss480-rhythm-live.png");
+
+    ed.reset();
+    return (okHero && okPrev && okEdit && okLive) ? 0 : 1;
+}
+
+int runUiAndWheelSelfTests() {
+    OpenPSS480AudioProcessor proc;
+    proc.setPlayConfigDetails(0, 2, 48000.0, 512);
+    proc.prepareToPlay(48000.0, 512);
+
+    // 1. Verify UI pitch & mod wheel clamping and atomic telemetry updates
+    proc.setPitchWheel(-2.5f);
+    proc.setModWheel(2.0f);
+    auto t = proc.getTelemetry();
+    if (std::fabs(t.pitchWheel - (-1.0f)) > 1e-4f || std::fabs(t.modWheel - 1.0f) > 1e-4f) {
+        std::printf("UI TEST FAIL: wheel upper/lower clamp failed (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+        return 1;
+    }
+
+    proc.setPitchWheel(0.0f);
+    proc.setModWheel(-0.5f);
+    t = proc.getTelemetry();
+    if (std::fabs(t.pitchWheel) > 1e-4f || std::fabs(t.modWheel) > 1e-4f) {
+        std::printf("UI TEST FAIL: wheel zero/lower clamp failed (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+        return 1;
+    }
+
+    // 2. Verify incoming DAW MIDI Pitch Bend + CC1 update live wheel telemetry
+    juce::AudioBuffer<float> buf(2, 512);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::pitchWheel(1, 12288), 0); // +0.5
+    midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, 127), 0); // 1.0
+    proc.processBlock(buf, midi);
+    t = proc.getTelemetry();
+    if (std::fabs(t.pitchWheel - 0.5f) > 0.02f || std::fabs(t.modWheel - 1.0f) > 0.02f) {
+        std::printf("UI TEST FAIL: DAW MIDI wheel sync failed (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+        return 1;
+    }
+
+    // 3. Verify hardware reset zeros wheel state
+    proc.resetHardware(false);
+    juce::MidiBuffer emptyMidi;
+    proc.processBlock(buf, emptyMidi);
+    t = proc.getTelemetry();
+    if (std::fabs(t.pitchWheel) > 1e-4f || std::fabs(t.modWheel) > 1e-4f) {
+        std::printf("UI TEST FAIL: reset did not clear wheel state (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+        return 1;
+    }
+
+    // 4. Verify editor creation & non-blank paint across min, logical, and HiDPI sizes (including ROM-less empty state)
+    std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
+        static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+    if (!ed) {
+        std::printf("UI TEST FAIL: createEditor returned null\n");
+        return 1;
+    }
+
+    const std::pair<int, int> sizes[3] = { { 990, 540 }, { 1320, 720 }, { 1980, 1080 } };
+    for (const auto& sz : sizes) {
+        ed->setSize(sz.first, sz.second);
+        juce::Image img(juce::Image::ARGB, sz.first, sz.second, true);
+        {
+            juce::Graphics g(img);
+            ed->paintEntireComponent(g, false);
+        }
+        // Sample center & keybed pixels to ensure rendering is active and non-empty
+        const auto cTop = img.getPixelAt(sz.first / 2, sz.second / 4);
+        const auto cKey = img.getPixelAt(sz.first / 2, (sz.second * 85) / 100);
+        if (cTop.getAlpha() != 255 || cKey.getAlpha() != 255 || cTop == cKey) {
+            std::printf("UI TEST FAIL: blank or uniform render at %dx%d\n", sz.first, sz.second);
+            return 1;
+        }
+    }
+
+    ed.reset();
+    std::printf("UI & Wheel Self-Tests OK (clamp, MIDI PB/CC1 sync, reset, 3 editor sizes rendered).\n");
+    return 0;
 }
 
 int validateVst3Bundle(const juce::String& vst3Path) {
@@ -64,13 +289,15 @@ int validateVst3Bundle(const juce::String& vst3Path) {
         return 1;
     }
 
-    // 1. Test real-time stereo rendering at 44.1 kHz (57.29 kHz -> 44.1 kHz Hermite resampler!)
+    // 1. Test real-time stereo rendering at 44.1 kHz
     inst->prepareToPlay(44100.0, 512);
     juce::AudioBuffer<float> buf(2, 512);
     juce::MidiBuffer chord;
     chord.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(115)), 0);
     chord.addEvent(juce::MidiMessage::noteOn(1, 64, uint8_t(110)), 0);
     chord.addEvent(juce::MidiMessage::noteOn(1, 67, uint8_t(105)), 0);
+    chord.addEvent(juce::MidiMessage::pitchWheel(1, 10240), 16);
+    chord.addEvent(juce::MidiMessage::controllerEvent(1, 1, 64), 32);
 
     float peak44 = 0.0f;
     bool bad = false;
@@ -145,13 +372,19 @@ int main(int argc, char** argv) {
     if (argc >= 3 && juce::String(argv[1]) == "--validate-vst3") {
         return validateVst3Bundle(argv[2]);
     }
+    if (argc >= 2 && juce::String(argv[1]) == "--test-ui") {
+        return runUiAndWheelSelfTests();
+    }
+    if (argc >= 2 && juce::String(argv[1]) == "--demo-ui") {
+        return renderDemoUiSnapshots();
+    }
 
     OpenPSS480AudioProcessor proc;
     proc.setPlayConfigDetails(0, 2, 48000.0, 512);
     proc.prepareToPlay(48000.0, 512);
 
     if (!proc.hasProgramRom()) {
-        std::printf("ERROR: No Yamaha PSS-480 ROM auto-discovered for screenshots!\n");
+        std::printf("ERROR: No Yamaha PSS-480 ROM auto-discovered for screenshots! (Pass --demo-ui for ROM-less UI preview render)\n");
         return 1;
     }
 
@@ -167,17 +400,17 @@ int main(int argc, char** argv) {
 
     auto pressBtn = [&](int row, int col) {
         proc.setPanelButton(row, col, true);
-        pumpBlocks(7);  // ~75 ms
+        pumpBlocks(7);
         proc.setPanelButton(row, col, false);
-        pumpBlocks(12); // ~128 ms
+        pumpBlocks(12);
     };
 
     std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
         static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
     ed->setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
 
-    // 1. Hero Shot: Voice 00 (Synth Brass) + Stereo Symphonic ON + live Cmaj9 chord + phosphor scope!
-    pressBtn(6, 4); // Stereo Symphonic ON ($031B bit 0 + L10 bit 4!)
+    // 1. Hero & Preview Shot: Voice 00 (Synth Brass) + Stereo Symphonic ON + live Cmaj9 chord
+    pressBtn(6, 4);
     proc.setKeyboardNote(48, true);
     proc.setKeyboardNote(60, true);
     proc.setKeyboardNote(64, true);
@@ -185,9 +418,10 @@ int main(int argc, char** argv) {
     proc.setKeyboardNote(71, true);
     pumpBlocks(14);
     ed->panel().refreshTelemetry();
-    const bool ok1 = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png");
+    const bool ok1 = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png")
+                  && saveComponentPng(*ed, "docs/screenshots/preview.png");
 
-    // 2. Digital Synthesizer Edit Shot: Voice 73 (Synth Brass 2) + WAVE/FB parameter (6.0x) + Vibrato + Sustain!
+    // 2. Digital Synthesizer Edit Shot: Voice 73 (Synth Brass 2) + WAVE/FB parameter (6.0x) + Vibrato + Sustain
     proc.setKeyboardNote(48, false);
     proc.setKeyboardNote(60, false);
     proc.setKeyboardNote(64, false);
@@ -195,11 +429,11 @@ int main(int argc, char** argv) {
     proc.setKeyboardNote(71, false);
     pumpBlocks(20);
 
-    proc.selectVoiceByNumber(73); // Synth Brass 2
+    proc.selectVoiceByNumber(73);
     pumpBlocks(10);
-    pressBtn(6, 0); // Vibrato ON
-    pressBtn(6, 1); // Sustain ON
-    pressBtn(5, 4); // WAVE / FB synth edit (displays 6.xx!)
+    pressBtn(6, 0);
+    pressBtn(6, 1);
+    pressBtn(5, 4);
     proc.setKeyboardNote(53, true);
     proc.setKeyboardNote(65, true);
     proc.setKeyboardNote(69, true);
@@ -208,17 +442,16 @@ int main(int argc, char** argv) {
     ed->panel().refreshTelemetry();
     const bool ok2 = saveComponentPng(*ed, "docs/screenshots/pss480-synth-edit.png");
 
-    // 3. Rhythm & Demo Live Shot: Built-in 1988 Demo Song running with Tempo LED + RYP7 PCM drums + live FM voices!
+    // 3. Rhythm & Demo Live Shot: Built-in 1988 Demo Song running with Tempo LED + RYP7 PCM drums
     proc.setKeyboardNote(53, false);
     proc.setKeyboardNote(65, false);
     proc.setKeyboardNote(69, false);
     proc.setKeyboardNote(72, false);
     pumpBlocks(10);
 
-    pressBtn(7, 0); // Switch 3-digit LED to TEMPO display (shows live 124 BPM during Demo!)
-    pressBtn(4, 6); // Switch 2-digit LED to RHYTHM mode!
-    pressBtn(1, 5); // DEMO SONG start!
-    // Advance until multiple RYP7 drums & FM voices are firing dynamically!
+    pressBtn(7, 0);
+    pressBtn(4, 6);
+    pressBtn(1, 5);
     for (int step = 0; step < 260; ++step) {
         pumpBlocks(2);
         ed->panel().refreshTelemetry();

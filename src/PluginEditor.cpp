@@ -29,8 +29,8 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
     if (auto* c = getConstrainer()) {
         c->setFixedAspectRatio(static_cast<double>(pss480ui::PSS480Panel::kLogicalW) /
                                static_cast<double>(pss480ui::PSS480Panel::kLogicalH));
-        c->setMinimumSize(930, 510);
-        c->setMaximumSize(2480, 1360);
+        c->setMinimumSize(990, 540);
+        c->setMaximumSize(2640, 1440);
     }
 
     setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
@@ -47,18 +47,18 @@ void OpenPSS480AudioProcessorEditor::timerCallback() {
 }
 
 void OpenPSS480AudioProcessorEditor::paint(juce::Graphics& g) {
-    g.fillAll(juce::Colour(0xFF12151B));
+    g.fillAll(juce::Colour(0xFF17191C));
 }
 
 void OpenPSS480AudioProcessorEditor::paintOverChildren(juce::Graphics& g) {
     if (!dragHover_) return;
     const auto b = getLocalBounds().toFloat().reduced(8.0f);
-    g.setColour(juce::Colour(0xCC0D131D));
-    g.fillRoundedRectangle(b, 12.0f);
-    g.setColour(juce::Colour(0xFF39E6D6));
-    g.drawRoundedRectangle(b, 12.0f, 3.0f);
+    g.setColour(juce::Colour(0xCC0D1012));
+    g.fillRoundedRectangle(b, 10.0f);
+    g.setColour(juce::Colour(0xFF4ECBB8));
+    g.drawRoundedRectangle(b, 10.0f, 2.5f);
 
-    g.setFont(juce::Font(juce::FontOptions(24.0f).withStyle("Bold")));
+    g.setFont(juce::Font(juce::FontOptions(22.0f).withStyle("Bold")));
     g.setColour(juce::Colours::white);
     g.drawText("DROP YAMAHA PSS-480 / PSS-580 ROM (.ZIP / .BIN) OR SYSEX (.SYX)",
                b.toNearestInt(), juce::Justification::centred);
