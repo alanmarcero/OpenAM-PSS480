@@ -120,6 +120,29 @@ void testCpu65C02() {
     std::printf("  65C02 unit test complete.\n");
 }
 
+void testPitchWheelAndKeyboardMatrix() {
+    std::printf("=== Test 1b: Gate Array Pitch Wheel ADC & 49-Key Matrix ===\n");
+    PSS480Board board;
+    CHECK(board.pitchWheel() == 0x40, "Default pitch wheel should center at 0x40 (got %02X)", board.pitchWheel());
+    CHECK(board.read(0x1810) == 0x40, "Gate array $1810 should read 0x40 at center (got %02X)", board.read(0x1810));
+
+    board.setPitchWheel(0x00);
+    CHECK(board.read(0x1810) == 0x00, "Gate array $1810 min failed (got %02X)", board.read(0x1810));
+    board.setPitchWheel(0x7F);
+    CHECK(board.read(0x1810) == 0x7F, "Gate array $1810 max failed (got %02X)", board.read(0x1810));
+    board.setPitchWheel(0xFF);
+    CHECK(board.read(0x1810) == 0x7F, "Gate array $1810 7-bit mask failed (got %02X)", board.read(0x1810));
+
+    board.setKeyDown(36, true);
+    board.setKeyDown(84, true);
+    CHECK(board.isKeyDown(36) && board.isKeyDown(84), "C2/C6 boundary keys should register pressed");
+    CHECK(!board.isKeyDown(35) && !board.isKeyDown(97), "Out-of-range MIDI notes should stay false");
+    board.reset(false);
+    CHECK(board.read(0x1810) == 0x40, "Reset should re-center pitch wheel to 0x40 (got %02X)", board.read(0x1810));
+    CHECK(!board.isKeyDown(36) && !board.isKeyDown(84), "Reset should release all keys");
+    std::printf("  Pitch wheel & keyboard matrix test complete.\n");
+}
+
 bool readFile(const std::string& path, std::vector<uint8_t>& out) {
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs) return false;
@@ -519,6 +542,7 @@ void runFullVerification(const std::vector<uint8_t>& pgm, const std::vector<uint
 
 int main(int argc, char** argv) {
     testCpu65C02();
+    testPitchWheelAndKeyboardMatrix();
 
     if (argc < 2) {
         std::printf("Usage: pss480_tests <pgm_rom.bin> [wave_rom.bin] [--probe-buttons] [--full-verify]\n");

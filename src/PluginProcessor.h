@@ -51,6 +51,8 @@ public:
     void setKeyMatrixButton(int row, int col, bool down); // e.g. UP=(10,6), DOWN=(10,7)
     void pressKeyMatrixPulse(int row, int col, int holdMs = 120);
     void setKeyboardNote(int midiNote, bool down);
+    void setPitchWheel(float bipolarMinus1ToPlus1);
+    void setModWheel(float unipolar0To1);
     void sendTestChord();
     void selectVoiceByNumber(int voice0to99);
     void selectRhythmByNumber(int rhythm0to99);
@@ -72,6 +74,8 @@ public:
         uint32_t activeDrumMask = 0;
         float meterL = 0.0f;
         float meterR = 0.0f;
+        float pitchWheel = 0.0f; // -1.0 .. +1.0 (center = 0.0)
+        float modWheel = 0.0f;   //  0.0 ..  1.0 (CC 1)
         std::array<pss480::YM3420Fm::VoiceTelemetry, 12> fmVoices{};
         std::array<float, 256> scope{};
         std::array<bool, 49> activeKeys{}; // C2 (36) .. C6 (84)
@@ -88,6 +92,8 @@ private:
             PanelButton,
             KeyMatrix,
             KeyNote,
+            PitchWheel,
+            ModWheel,
             MidiBytes,
             Reset
         };
@@ -108,6 +114,8 @@ private:
     std::atomic<bool> waveLoaded_{false};
     std::atomic<float> peakMeterL_{0.0f};
     std::atomic<float> peakMeterR_{0.0f};
+    std::atomic<float> pitchWheelNorm_{0.0f};
+    std::atomic<float> modWheelNorm_{0.0f};
     juce::String pgmPath_;
     juce::String wavePath_;
     double currentSampleRate_ = 48000.0;
