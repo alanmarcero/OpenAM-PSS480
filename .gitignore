@@ -1,0 +1,27 @@
+build/
+build-*/
+out/
+dist/
+*.exe
+*.dll
+*.vst3
+*.lib
+*.exp
+*.obj
+*.pdb
+*.ilk
+*.log
+.DS_Store
+Thumbs.db
+# Never commit proprietary Yamaha ROM, wave, or audio dumps
+*.bin
+*.BIN
+*.rom
+*.ROM
+*.img
+*.IMG
+*.zip
+*.syx
+*.wav
+roms/
+samples/

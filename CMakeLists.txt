@@ -1,0 +1,127 @@
+# OpenPSS480 — Hardware-Level Yamaha PSS-480 / PSS-580 Emulator (VST3 / AU / LV2 / Standalone)
+cmake_minimum_required(VERSION 3.22)
+
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
+    endif()
+endif()
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PSS480_VERSION LIMIT_COUNT 1)
+string(STRIP "${PSS480_VERSION}" PSS480_VERSION)
+
+project(OpenPSS480 VERSION ${PSS480_VERSION} LANGUAGES C CXX)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Pure C++17 hardware emulator core (zero JUCE dependency)
+add_library(pss480_core STATIC
+    src/hw/Cpu65C02.cpp
+    src/hw/YM3420Fm.cpp
+    src/hw/YM3419Ryp7.cpp
+    src/hw/PSS480Board.cpp)
+target_include_directories(pss480_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(MSVC)
+    target_compile_options(pss480_core PRIVATE /O2 /W3)
+else()
+    target_compile_options(pss480_core PRIVATE -O3 -Wall -Wextra)
+endif()
+
+# Headless CPU + real-ROM hardware unit & verification test runner
+option(PSS480_BUILD_TESTS "Build 65C02 CPU and PSS-480 hardware verification tests" ON)
+if(PSS480_BUILD_TESTS)
+    add_executable(pss480_tests tests/pss480_tests.cpp)
+    target_link_libraries(pss480_tests PRIVATE pss480_core)
+endif()
+
+# JUCE 8 VST3 / Standalone plugin + headless screenshot & VST3 host validator
+option(PSS480_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
+if(PSS480_BUILD_PLUGIN)
+    set(PSS480_JUCE_DIR "" CACHE PATH "Path to local JUCE 8 checkout (empty: FetchContent from GitHub)")
+    if(PSS480_JUCE_DIR)
+        add_subdirectory(${PSS480_JUCE_DIR} juce)
+    else()
+        include(FetchContent)
+        FetchContent_Declare(juce
+            GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+            GIT_TAG 8.0.9
+            GIT_SHALLOW TRUE)
+        FetchContent_MakeAvailable(juce)
+    endif()
+
+    set(PSS480_FORMATS "" CACHE STRING "Plugin formats (default: VST3 Standalone; AU on macOS; LV2 on Linux)")
+    if(PSS480_FORMATS)
+        set(FORMATS ${PSS480_FORMATS})
+    else()
+        set(FORMATS VST3 Standalone)
+        if(APPLE)
+            list(APPEND FORMATS AU)
+        elseif(UNIX)
+            list(APPEND FORMATS LV2)
+        endif()
+    endif()
+
+    juce_add_plugin(OpenPSS480
+        PRODUCT_NAME "OpenPSS480"
+        COMPANY_NAME "Alan Marcero"
+        BUNDLE_ID "com.alanmarcero.openpss480"
+        PLUGIN_MANUFACTURER_CODE Amrc
+        PLUGIN_CODE P480
+        FORMATS ${FORMATS}
+        IS_SYNTH TRUE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT TRUE
+        IS_MIDI_EFFECT FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        COPY_PLUGIN_AFTER_BUILD FALSE
+        VST3_CATEGORIES Instrument Synth
+        AU_MAIN_TYPE kAudioUnitType_MusicDevice
+        LV2URI "https://github.com/alanmarcero/OpenPSS480"
+        MICROPHONE_PERMISSION_ENABLED FALSE)
+
+    set(PSS480_PLUGIN_SOURCES
+        src/PluginProcessor.cpp
+        src/PluginEditor.cpp
+        src/ui/PSS480Panel.cpp)
+
+    target_sources(OpenPSS480 PRIVATE ${PSS480_PLUGIN_SOURCES})
+    target_include_directories(OpenPSS480 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(OpenPSS480 PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_REPORT_APP_USAGE=0)
+    target_link_libraries(OpenPSS480
+        PRIVATE
+            pss480_core
+            juce::juce_audio_utils
+        PUBLIC
+            juce::juce_recommended_config_flags)
+
+    option(PSS480_SNAPSHOT "Build headless UI screenshot and VST3 validation tool" ON)
+    if(PSS480_SNAPSHOT)
+        juce_add_console_app(OpenPSS480Shot PRODUCT_NAME "OpenPSS480Shot")
+        target_sources(OpenPSS480Shot PRIVATE tools/snapshot.cpp ${PSS480_PLUGIN_SOURCES})
+        target_include_directories(OpenPSS480Shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_definitions(OpenPSS480Shot PRIVATE
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_DISPLAY_SPLASH_SCREEN=0
+            JUCE_REPORT_APP_USAGE=0
+            JUCE_STANDALONE_APPLICATION=1
+            JucePlugin_Build_Standalone=0
+            JUCE_PLUGINHOST_VST3=1
+            JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_link_libraries(OpenPSS480Shot PRIVATE
+            pss480_core
+            juce::juce_audio_utils
+            juce::juce_audio_processors
+            juce::juce_recommended_config_flags)
+    endif()
+endif()
