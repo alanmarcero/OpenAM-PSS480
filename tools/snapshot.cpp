@@ -189,42 +189,76 @@ int runUiAndWheelSelfTests() {
     proc.setPlayConfigDetails(0, 2, 48000.0, 512);
     proc.prepareToPlay(48000.0, 512);
 
-    // 1. Verify UI pitch & mod wheel clamping and atomic telemetry updates
+    // 1. Verify UI pitch & mod wheel clamping and exact Gate Array $1810 ADC range (0x00 .. 0x40 .. 0x7F)
+    juce::AudioBuffer<float> buf(2, 512);
+    juce::MidiBuffer emptyMidi;
+
     proc.setPitchWheel(-2.5f);
     proc.setModWheel(2.0f);
+    proc.processBlock(buf, emptyMidi);
     auto t = proc.getTelemetry();
-    if (std::fabs(t.pitchWheel - (-1.0f)) > 1e-4f || std::fabs(t.modWheel - 1.0f) > 1e-4f) {
-        std::printf("UI TEST FAIL: wheel upper/lower clamp failed (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+    if (std::fabs(t.pitchWheel - (-1.0f)) > 1e-4f || std::fabs(t.modWheel - 1.0f) > 1e-4f || t.pitchWheelAdc != 0x00) {
+        std::printf("UI TEST FAIL: wheel lower clamp/ADC failed (pb=%.3f mod=%.3f adc=0x%02X)\n",
+                    t.pitchWheel, t.modWheel, t.pitchWheelAdc);
+        return 1;
+    }
+
+    proc.setPitchWheel(2.5f);
+    proc.processBlock(buf, emptyMidi);
+    t = proc.getTelemetry();
+    if (std::fabs(t.pitchWheel - 1.0f) > 1e-4f || t.pitchWheelAdc != 0x7F) {
+        std::printf("UI TEST FAIL: wheel upper clamp/ADC failed (pb=%.3f adc=0x%02X)\n",
+                    t.pitchWheel, t.pitchWheelAdc);
         return 1;
     }
 
     proc.setPitchWheel(0.0f);
     proc.setModWheel(-0.5f);
+    proc.processBlock(buf, emptyMidi);
     t = proc.getTelemetry();
-    if (std::fabs(t.pitchWheel) > 1e-4f || std::fabs(t.modWheel) > 1e-4f) {
-        std::printf("UI TEST FAIL: wheel zero/lower clamp failed (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+    if (std::fabs(t.pitchWheel) > 1e-4f || std::fabs(t.modWheel) > 1e-4f || t.pitchWheelAdc != 0x40) {
+        std::printf("UI TEST FAIL: wheel zero/lower clamp failed (pb=%.3f mod=%.3f adc=0x%02X)\n",
+                    t.pitchWheel, t.modWheel, t.pitchWheelAdc);
         return 1;
     }
 
-    // 2. Verify incoming DAW MIDI Pitch Bend + CC1 update live wheel telemetry
-    juce::AudioBuffer<float> buf(2, 512);
+    // 2. Verify incoming DAW MIDI Pitch Bend (0..16383), CC1, and Note-On vel 0 Note-Off
     juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::pitchWheel(1, 0), 0); // -1.0 -> ADC 0x00
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+    proc.processBlock(buf, midi);
+    t = proc.getTelemetry();
+    if (std::fabs(t.pitchWheel - (-1.0f)) > 1e-4f || t.pitchWheelAdc != 0x00 || !t.activeKeys[60 - 36]) {
+        std::printf("UI TEST FAIL: DAW MIDI PB=0 / NoteOn failed (pb=%.3f adc=0x%02X key60=%d)\n",
+                    t.pitchWheel, t.pitchWheelAdc, t.activeKeys[60 - 36] ? 1 : 0);
+        return 1;
+    }
+
+    midi.clear();
+    const uint8_t noteOnVel0[3] = { 0x90, 60, 0x00 }; // Standard running-status Note Off
+    midi.addEvent(juce::MidiMessage(noteOnVel0, 3), 0);
     midi.addEvent(juce::MidiMessage::pitchWheel(1, 12288), 0); // +0.5
     midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, 127), 0); // 1.0
     proc.processBlock(buf, midi);
     t = proc.getTelemetry();
-    if (std::fabs(t.pitchWheel - 0.5f) > 0.02f || std::fabs(t.modWheel - 1.0f) > 0.02f) {
-        std::printf("UI TEST FAIL: DAW MIDI wheel sync failed (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+    if (t.activeKeys[60 - 36] || std::fabs(t.pitchWheel - 0.5f) > 0.02f || std::fabs(t.modWheel - 1.0f) > 0.02f) {
+        std::printf("UI TEST FAIL: DAW vel-0 NoteOff or PB/CC1 sync failed (key60=%d pb=%.3f mod=%.3f)\n",
+                    t.activeKeys[60 - 36] ? 1 : 0, t.pitchWheel, t.modWheel);
         return 1;
     }
 
-    // 3. Verify hardware reset zeros wheel state
+    // 3. Verify hardware reset zeros wheel state and flushes delayed queued commands (e.g. audition chord)
+    proc.sendTestChord();
     proc.resetHardware(false);
-    juce::MidiBuffer emptyMidi;
-    proc.processBlock(buf, emptyMidi);
+    for (int i = 0; i < 6; ++i) {
+        emptyMidi.clear();
+        proc.processBlock(buf, emptyMidi);
+    }
     t = proc.getTelemetry();
-    if (std::fabs(t.pitchWheel) > 1e-4f || std::fabs(t.modWheel) > 1e-4f) {
-        std::printf("UI TEST FAIL: reset did not clear wheel state (pb=%.3f mod=%.3f)\n", t.pitchWheel, t.modWheel);
+    if (std::fabs(t.pitchWheel) > 1e-4f || std::fabs(t.modWheel) > 1e-4f || t.pitchWheelAdc != 0x40 ||
+        t.activeKeys[48 - 36] || t.activeKeys[60 - 36]) {
+        std::printf("UI TEST FAIL: reset did not clear wheel/queued chord state (pb=%.3f mod=%.3f adc=0x%02X)\n",
+                    t.pitchWheel, t.modWheel, t.pitchWheelAdc);
         return 1;
     }
 
@@ -377,6 +411,17 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && juce::String(argv[1]) == "--demo-ui") {
         return renderDemoUiSnapshots();
+    }
+    if (argc >= 3 && juce::String(argv[1]) == "--dump-empty") {
+        OpenPSS480AudioProcessor proc;
+        proc.setPlayConfigDetails(0, 2, 48000.0, 512);
+        proc.prepareToPlay(48000.0, 512);
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
+            static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        ed->setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
+        const bool ok = saveComponentPng(*ed, argv[2]);
+        ed.reset();
+        return ok ? 0 : 1;
     }
 
     OpenPSS480AudioProcessor proc;

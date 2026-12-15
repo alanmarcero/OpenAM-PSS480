@@ -74,8 +74,9 @@ public:
         uint32_t activeDrumMask = 0;
         float meterL = 0.0f;
         float meterR = 0.0f;
-        float pitchWheel = 0.0f; // -1.0 .. +1.0 (center = 0.0)
-        float modWheel = 0.0f;   //  0.0 ..  1.0 (CC 1)
+        float pitchWheel = 0.0f;      // -1.0 .. +1.0 (center = 0.0)
+        float modWheel = 0.0f;        //  0.0 ..  1.0 (CC 1)
+        uint8_t pitchWheelAdc = 0x40; // Gate Array $1810 (0..127, center = 64)
         std::array<pss480::YM3420Fm::VoiceTelemetry, 12> fmVoices{};
         std::array<float, 256> scope{};
         std::array<bool, 49> activeKeys{}; // C2 (36) .. C6 (84)

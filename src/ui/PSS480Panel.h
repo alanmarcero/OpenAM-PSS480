@@ -52,7 +52,8 @@ private:
 
     enum class CapStyle {
         HeaderDark,     // Slim top VSTi utility button
-        DarkBar,        // Matte charcoal 1988 Yamaha micro-bar keycap (Synth, Param, MIDI, Keypad)
+        DarkBar,        // Matte charcoal 1988 Yamaha micro-bar keycap (Synth, Param, MIDI)
+        KeypadDark,     // Sculpted 1988 Yamaha dark numeric keycap with warm-gold top accent strip
         LightGrey,      // Iconic cool light-grey Yamaha rectangular cap (Auto Accomp, Sync, Banks, Value)
         CoralRed,       // Iconic coral-magenta cap (START/STOP, STORE)
         WarmGold,       // Iconic golden-yellow cap (INTRO/FILL/ENDING, DEMO, STYLE)
@@ -80,10 +81,11 @@ private:
         IconGlyph icon = IconGlyph::None;
         int row = -1;
         int col = -1;
-        int ledLatchIdx = -1; // 0..11, -2=Symphonic, -3=StoreArmed, -4=UserBank, -5=RhythmRun
+        int ledLatchIdx = -1; // 0..11, -2=Symphonic, -3=StoreArmed, -4=UserBank, -5=RhythmRun, -6=ActiveParam, -7=DemoRun
         uint8_t ledBitMask = 0;
         bool momentaryHold = false;
         bool labelAboveCap = false; // Authentic 1988 PSS-480 silkscreen printed on chassis above slim bar cap
+        bool blankCap = false;      // Blank molded hardware bar cap (label rendered externally, e.g. VOICE/STYLE)
     };
 
     struct KeyRect {
@@ -100,12 +102,15 @@ private:
 
     class HardwareSliderLookAndFeel : public juce::LookAndFeel_V4 {
     public:
+        void setCondensedTypeface(juce::Typeface::Ptr face) { condensedFace_ = std::move(face); }
         void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
                               float sliderPos, float minSliderPos, float maxSliderPos,
                               juce::Slider::SliderStyle style, juce::Slider& slider) override;
         void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
                               bool shouldDrawButtonAsHighlighted,
                               bool shouldDrawButtonAsDown) override;
+    private:
+        juce::Typeface::Ptr condensedFace_;
     };
 
     OpenPSS480AudioProcessor& processor_;
@@ -135,6 +140,8 @@ private:
     int pressedBtnIdx_ = -1;
     int mouseHeldMidiNote_ = -1;
     int hoveredMidiNote_ = -1;
+    bool voiceReadoutHovered_ = false;
+    bool rhythmReadoutHovered_ = false;
     ActiveWheel activeWheel_ = ActiveWheel::None;
     ActiveWheel hoveredWheel_ = ActiveWheel::None;
     float wheelDragStartY_ = 0.0f;
@@ -193,7 +200,8 @@ private:
     void drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const;
     void drawSpeakerDynamic(juce::Graphics& g, juce::Rectangle<float> r, float level) const;
     void drawDisplayBay(juce::Graphics& g) const;
-    void drawSevenSegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask, bool showDp) const;
+    void drawSevenSegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask, bool hasDp, bool showDp) const;
+    void drawMixerReadouts(juce::Graphics& g) const;
     void drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) const;
     void drawMiniWaveIcon(juce::Graphics& g, juce::Rectangle<float> r, uint8_t waveIdx, juce::Colour col) const;
     void drawOscilloscope(juce::Graphics& g, juce::Rectangle<float> r) const;
