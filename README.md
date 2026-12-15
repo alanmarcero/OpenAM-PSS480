@@ -1,74 +1,84 @@
-# OpenPSS480
+# OpenAM-PSS480
 
-**Hardware-level emulator of the 1988 Yamaha PortaSound PSS-480 / PSS-580 "Music Station"** — running the genuine 256 KB 65C02 firmware ROM (`XE418C00`) and 128 KB RYP-7 percussion wave ROM (`XE402A0`) as a Windows Standalone `.exe` and `.vst3` instrument plugin.
+Hardware-level emulator of the 1988 Yamaha PortaSound PSS-480 and PSS-580 Music Station, packaged as a VST3, AU, LV2, and Standalone instrument plugin with JUCE 8. It runs the original 256 KB 65C02 firmware ROM (`XE418C00`) and 128 KB RYP-7 percussion wave ROM (`XE402A0`) on a cycle-stepped hardware motherboard combining the Yamaha YM3420 ("OPU") 65C02 + 2-op FM tone generator, YM3419 ("RYP7") PCM drum rompler, external gate array (`IC5`), and Stereo Symphonic BBD chorus.
 
-![OpenPSS480 Front Panel — Voice 00 Synth Brass with Stereo Symphonic](docs/screenshots/pss480-hero.png)
+Unofficial preservation project: not made, endorsed, or supported by Yamaha Corporation.
 
-## Highlights
+![OpenAM-PSS480 front panel running Voice 00 Synth Brass with Stereo Symphonic](docs/screenshots/preview.png)
 
-- **Cycle-Stepped Hardware Motherboard (`pss480_core`, zero external DSP dependencies):**
-  - **WDC 65C02 CPU** inside Yamaha **YM3420 ("OPU")** running at `5.5 MHz / 4 = 1.375 MHz` (`24` CPU cycles per native FM sample) executing the unmodified Yamaha firmware ROM with zero illegal opcodes and zero unmapped bus accesses.
-  - **YM3420 ("OPU") 12-Voice, 2-Operator FM Tone Generator** clocked at `5.5 MHz / 96 = 57,291.6667 Hz` with authentic Yamaha 256-entry `logsin`/`exp` lookup tables, 23-bit phase accumulators, all 4 `SIN TBL` waveforms (Sine, Squared Sine, Half Sine, Squared Half Sine), 6-bit envelope rates, modulator feedback (`0–7`), global LFO (`PMS`/`AMS`/`AME`), and 4 programmable hardware timers (`28.65 kHz`).
-  - **YM3419 ("RYP7") 8-Channel PCM Drum Rompler** decoding the raw 128 KB `XE402A0` Wave ROM directly (both 12-bit packed and 8-bit linear PCM, full/half-speed playback, 5-bit attenuation, and 3-bit stereo pan) for all 11 percussion instruments.
-  - **External Gate Array (`IC5`) & Analog Output Stage:** 16-bank ROM switcher, 10×8 front-panel button matrix, 11×8 keyboard + data-entry matrix, 12 display/LED latches driving authentic slanted red 7-segment LEDs, hardware **Stereo Symphonic** BBD chorus switched directly by `$031B` bit 0, 8 KB battery-backed CMOS SRAM persisted in DAW project state, and 4-point cubic Hermite resampling to any DAW sample rate.
-- **Full 1988 Front-Panel & Studio Telemetry UI:**
-  - Authentic 2-digit Voice/Rhythm and 3-digit Tempo/Digital Synth red 7-segment LEDs + full catalog name readout for all **100 factory FM voices**, **5 User Synth Banks**, and **100 Rhythm styles**.
-  - Live phosphor-cyan oscilloscope, real-time **2-Op FM Signal Flow** (`OP1 MOD -> OP2 CAR`) with live operator waveform previews and envelope bars, 12-voice FM polyphony bar, and 11-pad **RYP7 PCM Drum Monitor**.
-  - Playable 49-key (`C2–C6`) mini-keyboard with mouse glissando, computer QWERTY keyboard support (`Z–M`, `Q–I`, `[`/`]` octave shift), bidirectional MIDI UART I/O, and dual-color key visualization (played/DAW notes vs live YM3420 FM notes from Demo/Accompaniment).
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
-## Screenshots
+## Bring your own ROM
 
-### Digital Synthesizer Edit Mode (`Voice 73 — Synth Brass 2`, `6.07 WAVE/FB`, Vibrato + Sustain + Symphonic)
-![OpenPSS480 Digital Synthesizer Edit Mode](docs/screenshots/pss480-synth-edit.png)
+No proprietary Yamaha firmware or wave ROM binaries are included in this repository. Supply your own legally dumped Yamaha PSS-480 / PSS-580 Program and Wave ROMs (or a `.zip` archive containing both):
 
-### Built-In 1988 Demo Song & RYP7 Stereo PCM Drums Live (`124 BPM`, `RIM` + `CHH` firing, live FM keyboard tracking)
-![OpenPSS480 Rhythm & Demo Song Live](docs/screenshots/pss480-rhythm-live.png)
+| File | Description | Size |
+|---|---|---|
+| `yamaha_pss480_pss580_pgm_xe418c00.bin` | Program, Voice, and Style ROM (`IC4`, `XE418C00`) | 262,144 bytes (256 KB) |
+| `yamaha_pss480_pss580_wave_xe402a0.bin` | RYP-7 PCM Drum Wave ROM (`IC3`, `XE402A0`) | 131,072 bytes (128 KB) |
+| `yamaha_pss480_pss580.zip` (alternative) | ZIP archive containing both binaries above | Both ROMs |
 
-## ROM Setup (Bring Your Own ROM)
+On startup, OpenAM-PSS480 automatically searches:
 
-No copyrighted Yamaha firmware or wave ROM binaries are included in this repository. To run `OpenPSS480`, supply your own Yamaha PSS-480 / PSS-580 ROM dump:
+1. `<Documents>/OpenAM-PSS480/ROMs/` (and legacy `<Documents>/OpenPSS480/ROMs/`)
+2. `<Downloads>/`
+3. The plugin/executable directory
 
-- **Program ROM (`IC4`, 262,144 bytes):** `yamaha_pss480_pss580_pgm_xe418c00.bin`
-- **Wave ROM (`IC3`, 131,072 bytes):** `yamaha_pss480_pss580_wave_xe402a0.bin`
-- Or a single `.zip` archive containing both `.bin` files (e.g., `yamaha_pss480_pss580.zip`).
+You can also click **LOAD ROM** in the top bar or drag and drop a `.zip`, `.bin`, or `.syx` file directly onto the plugin window.
 
-**Auto-Discovery:** Place the `.zip` or `.bin` files in any of the following locations and `OpenPSS480` will load and warm-boot them automatically on startup:
-1. `Documents\OpenPSS480\ROMs\`
-2. `Downloads\`
-3. Next to `OpenPSS480.exe` / `OpenPSS480.vst3`
+## Emulated hardware architecture
 
-You can also click **LOAD ROM** or **drag and drop** a `.zip`, `.bin`, or `.syx` file directly onto the plugin window.
+| Subsystem | Original silicon | Emulation details |
+|---|---|---|
+| Main CPU | WDC 65C02 inside Yamaha `YM3420` ("OPU") (`src/hw/Cpu65C02.h/.cpp`) | Runs at `1.375 MHz` (`5.5 MHz / 4`, 24 CPU cycles per native FM sample), executing the unmodified `XE418C00` firmware with zero illegal opcodes and zero unmapped bus accesses. |
+| FM sound engine | `YM3420` ("OPU") 12-voice, 2-operator FM (`src/hw/YM3420Fm.h/.cpp`) | Clocked at `57,291.6667 Hz` (`5.5 MHz / 96`) with 256-entry `logsin`/`exp` tables, 23-bit phase accumulators, all 4 `SIN TBL` waveforms (`Sine`, `Squared Sine`, `Half Sine`, `Squared Half Sine`), 6-bit envelope rates, modulator feedback (`0-7`), global LFO (`PMS`/`AMS`/`AME`), and 4 programmable hardware timers (`28.65 kHz`). |
+| PCM drum engine | `YM3419` ("RYP7") 8-channel PCM rompler (`src/hw/YM3419Ryp7.h/.cpp`) | Decodes the 128 KB `XE402A0` Wave ROM directly (12-bit packed and 8-bit linear PCM, full/half-speed playback, 5-bit attenuation, 3-bit stereo pan) across all 11 percussion instruments. |
+| Gate array, chorus, and memory | External Gate Array (`IC5`) + BBD Chorus + 8 KB SRAM (`src/hw/PSS480Board.h/.cpp`) | 16-bank ROM switcher, 10x8 front-panel button matrix, 11x8 keyboard + data-entry matrix, 12 display/LED latches driving slanted red 7-segment displays, Stereo Symphonic BBD chorus switched directly by `$031B` bit 0, 8 KB battery-backed CMOS SRAM persisted in DAW state, and 4-point cubic Hermite resampling to any host sample rate. |
 
-## Building from Source (Windows)
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered 65C02 memory map, YM3420 FM register table, YM3419 RYP7 wave format, and front-panel matrix wiring.
 
-Requirements: CMake 3.22+, Ninja, LLVM/Clang (`clang-cl`) or MSVC C++17 toolchain, and JUCE 8.0.9 (auto-fetched via CMake `FetchContent` or pointed to locally via `PSS480_JUCE_DIR`).
+## Front panel and screenshots
+
+- Dual 2-digit Voice/Rhythm and 3-digit Tempo/Digital Synth red 7-segment LEDs paired with catalog readouts for all 100 factory FM voices, 5 User Synth Banks, and 100 Rhythm styles.
+- Live cyan oscilloscope, real-time 2-op FM signal flow (`OP1 MOD -> OP2 CAR`) with operator waveform previews and envelope bars, 12-voice FM polyphony bar, and 11-pad RYP7 PCM drum monitor.
+- Playable 49-key (`C2-C6`) keybed with mouse glissando, QWERTY playback (`Z-M`, `Q-I`, `[`/`]` octave shift), bidirectional MIDI UART I/O, and dual-color key tracking (played/DAW notes vs live YM3420 FM notes from Demo Song or Auto-Accompaniment).
+
+Digital Synthesizer edit mode (`Voice 73 Synth Brass 2`, `6.07 WAVE/FB`, Vibrato + Sustain + Symphonic):
+
+![OpenAM-PSS480 Digital Synthesizer edit mode](docs/screenshots/pss480-synth-edit.png)
+
+Built-in 1988 Demo Song and RYP7 stereo PCM drums live (`124 BPM`, `RIM` + `CHH` active, live FM keyboard tracking):
+
+![OpenAM-PSS480 rhythm and demo song live](docs/screenshots/pss480-rhythm-live.png)
+
+## Building from source
+
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux (override via `-DPSS480_FORMATS=...`). JUCE 8.0.9 is fetched from GitHub unless `-DPSS480_JUCE_DIR=/path/to/JUCE` is set.
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 
 ```powershell
-# Build Standalone (.exe), VST3 (.vst3), hardware test suite, and screenshot/validator tool
 .\build.ps1
 ```
 
-Build outputs:
-- **Standalone:** `build\OpenPSS480_artefacts\Release\Standalone\OpenPSS480.exe`
-- **VST3 Plugin:** `build\OpenPSS480_artefacts\Release\VST3\OpenPSS480.vst3`
-- **Hardware Verification Runner:** `build\pss480_tests.exe`
-- **VST3 Host Validator & Screenshot Tool:** `build\OpenPSS480Shot_artefacts\Release\OpenPSS480Shot.exe`
+Outputs are written under `build/OpenPSS480_artefacts/Release/` (`VST3/OpenAM-PSS480.vst3`, `AU/OpenAM-PSS480.component` on macOS, `LV2/OpenAM-PSS480.lv2` on Linux, and `Standalone/OpenAM-PSS480`).
 
-### Running Verification Tests
+### Running verification tests
 
-```powershell
-# Run full 10-stage hardware verification (65C02, real ROM boot, 440 Hz tuning, 100-voice sweep,
-# RYP7 drums, 1988 Demo Song, Synth edit + STORE to Bank 1, Stereo Symphonic, Transpose, SRAM persistence)
-.\build\pss480_tests.exe <path\to\pgm_xe418c00.bin> <path\to\wave_xe402a0.bin> --full-verify
+```bash
+# 10-stage hardware verification (65C02, ROM boot, 440 Hz tuning, 100 voices, RYP7 drums,
+# Demo Song, Synth edit + STORE to Bank 1, Stereo Symphonic, Transpose, SRAM persistence)
+./build/pss480_tests /path/to/pgm_xe418c00.bin /path/to/wave_xe402a0.bin --full-verify
 
-# Validate compiled VST3 bundle in a real JUCE VST3 host (44.1 kHz & 48 kHz audio + DAW state + editor)
-.\build\OpenPSS480Shot_artefacts\Release\OpenPSS480Shot.exe --validate-vst3 .\build\OpenPSS480_artefacts\Release\VST3\OpenPSS480.vst3
+# Validate compiled VST3 bundle in a JUCE VST3 host (44.1 kHz & 48 kHz + state + editor)
+./build/OpenPSS480Shot_artefacts/Release/OpenPSS480Shot --validate-vst3 ./build/OpenPSS480_artefacts/Release/VST3/OpenAM-PSS480.vst3
 ```
-
-## Architecture Documentation
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete reverse-engineered 65C02 memory map, YM3420 FM register table, YM3419 RYP7 wave decoding format, and front-panel matrix mapping.
 
 ## License
 
-`OpenPSS480` source code is licensed under the **Mozilla Public License 2.0 (MPL-2.0)** — see [LICENSE](LICENSE). Yamaha, PortaSound, and PSS-480 are trademarks of Yamaha Corporation; this project is an independent preservation and emulation effort.
+Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE). Yamaha, PortaSound, PSS-480, and PSS-580 are trademarks of Yamaha Corporation and are used solely for factual reference.
