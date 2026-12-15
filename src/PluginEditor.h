@@ -26,6 +26,7 @@ public:
     // Computer QWERTY keyboard note playing
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
+    void focusLost(FocusChangeType cause) override;
 
     pss480ui::PSS480Panel& panel() { return panel_; }
 

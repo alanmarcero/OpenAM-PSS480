@@ -140,6 +140,9 @@ private:
     int pressedBtnIdx_ = -1;
     int mouseHeldMidiNote_ = -1;
     int hoveredMidiNote_ = -1;
+    bool keyDragActive_ = false;
+    bool popupMenuOpen_ = false;
+    bool isDestroying_ = false;
     bool voiceReadoutHovered_ = false;
     bool rhythmReadoutHovered_ = false;
     ActiveWheel activeWheel_ = ActiveWheel::None;
@@ -191,6 +194,7 @@ private:
 
     void handleButtonDown(int idx);
     void handleButtonUp(int idx);
+    void releaseActiveMouseInteractions();
     void openVoiceCatalogMenu();
     void openRhythmCatalogMenu();
     void openRomChooser();
