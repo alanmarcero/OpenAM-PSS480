@@ -287,8 +287,46 @@ int runUiAndWheelSelfTests() {
         }
     }
 
-    ed.reset();
-    std::printf("UI & Wheel Self-Tests OK (clamp, MIDI PB/CC1 sync, reset, 3 editor sizes rendered).\n");
+    // 5. Verify async PopupMenu destruction safety & held-note cleanup when host closes the editor mid-interaction
+    {
+        auto& panel = ed->panel();
+        auto makeClick = [&](juce::Point<float> pos) {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos,
+                                    juce::ModifierKeys::leftButtonModifier,
+                                    juce::MouseInputSource::defaultPressure,
+                                    juce::MouseInputSource::defaultOrientation,
+                                    juce::MouseInputSource::defaultRotation,
+                                    juce::MouseInputSource::defaultTiltX,
+                                    juce::MouseInputSource::defaultTiltY,
+                                    &panel, &panel, now, pos, now, 1, false);
+        };
+
+        // Hold C3 (MIDI 48) on keybed, then trigger async VOICES catalog menu before destroying editor
+        panel.mouseDown(makeClick({ 455.0f, 670.0f }));
+        emptyMidi.clear();
+        proc.processBlock(buf, emptyMidi);
+        t = proc.getTelemetry();
+        if (!t.activeKeys[48 - 36]) {
+            std::printf("UI TEST FAIL: mouseDown on C3 key did not activate MIDI note 48\n");
+            return 1;
+        }
+
+        panel.mouseDown(makeClick({ 580.0f, 18.0f })); // VOICES async PopupMenu
+        ed.reset();                                    // Host destroys editor while menu & key are active
+        juce::PopupMenu::dismissAllActiveMenus();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+
+        emptyMidi.clear();
+        proc.processBlock(buf, emptyMidi);
+        t = proc.getTelemetry();
+        if (t.activeKeys[48 - 36]) {
+            std::printf("UI TEST FAIL: destroying editor left mouse-held C3 key stuck on\n");
+            return 1;
+        }
+    }
+
+    std::printf("UI & Wheel Self-Tests OK (clamp, MIDI PB/CC1 sync, reset, 3 editor sizes, async menu/editor teardown).\n");
     return 0;
 }
 
