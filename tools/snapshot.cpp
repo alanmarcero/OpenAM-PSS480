@@ -287,10 +287,9 @@ int runUiAndWheelSelfTests() {
         }
     }
 
-    // 5. Verify async PopupMenu destruction safety & held-note cleanup when host closes the editor mid-interaction
+    // 5. Verify mouse interaction invariants, async PopupMenu dismissal, and editor teardown safety
     {
-        auto& panel = ed->panel();
-        auto makeClick = [&](juce::Point<float> pos) {
+        auto makeMouseEvent = [](pss480ui::PSS480Panel& target, juce::Point<float> pos) {
             const auto now = juce::Time::getCurrentTime();
             return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos,
                                     juce::ModifierKeys::leftButtonModifier,
@@ -299,34 +298,120 @@ int runUiAndWheelSelfTests() {
                                     juce::MouseInputSource::defaultRotation,
                                     juce::MouseInputSource::defaultTiltX,
                                     juce::MouseInputSource::defaultTiltY,
-                                    &panel, &panel, now, pos, now, 1, false);
+                                    &target, &target, now, pos, now, 1, false);
+        };
+        auto stepAudio = [&]() {
+            emptyMidi.clear();
+            proc.processBlock(buf, emptyMidi);
+            return proc.getTelemetry();
         };
 
-        // Hold C3 (MIDI 48) on keybed, then trigger async VOICES catalog menu before destroying editor
-        panel.mouseDown(makeClick({ 455.0f, 670.0f }));
-        emptyMidi.clear();
-        proc.processBlock(buf, emptyMidi);
-        t = proc.getTelemetry();
+        auto& panel = ed->panel();
+
+        // 5a. Overlapping mouseDown on a second key must release the first held key (no stuck note)
+        panel.mouseDown(makeMouseEvent(panel, { 455.0f, 670.0f })); // C3 (MIDI 48)
+        t = stepAudio();
         if (!t.activeKeys[48 - 36]) {
             std::printf("UI TEST FAIL: mouseDown on C3 key did not activate MIDI note 48\n");
             return 1;
         }
+        panel.mouseDown(makeMouseEvent(panel, { 725.0f, 670.0f })); // C4 (MIDI 60) without prior mouseUp
+        t = stepAudio();
+        if (t.activeKeys[48 - 36] || !t.activeKeys[60 - 36]) {
+            std::printf("UI TEST FAIL: overlapping key mouseDown left C3 stuck or failed C4 (C3=%d C4=%d)\n",
+                        t.activeKeys[48 - 36] ? 1 : 0, t.activeKeys[60 - 36] ? 1 : 0);
+            return 1;
+        }
+        panel.mouseUp(makeMouseEvent(panel, { 725.0f, 670.0f }));
+        t = stepAudio();
+        if (t.activeKeys[48 - 36] || t.activeKeys[60 - 36]) {
+            std::printf("UI TEST FAIL: mouseUp did not clear held keybed note\n");
+            return 1;
+        }
 
-        panel.mouseDown(makeClick({ 580.0f, 18.0f })); // VOICES async PopupMenu
-        ed.reset();                                    // Host destroys editor while menu & key are active
-        juce::PopupMenu::dismissAllActiveMenus();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        // 5b. Dragging from empty chassis onto keybed must NOT trigger phantom notes
+        panel.mouseDown(makeMouseEvent(panel, { 100.0f, 100.0f }));
+        panel.mouseDrag(makeMouseEvent(panel, { 455.0f, 670.0f }));
+        t = stepAudio();
+        if (t.activeKeys[48 - 36]) {
+            std::printf("UI TEST FAIL: dragging from non-keybed area triggered phantom C3 note\n");
+            return 1;
+        }
+        panel.mouseUp(makeMouseEvent(panel, { 455.0f, 670.0f }));
 
-        emptyMidi.clear();
-        proc.processBlock(buf, emptyMidi);
-        t = proc.getTelemetry();
+        // 5c. Overlapping mouseDown after pitch wheel drag must spring-return pitch wheel to center
+        panel.mouseDown(makeMouseEvent(panel, { 47.0f, 614.0f }));
+        panel.mouseDrag(makeMouseEvent(panel, { 47.0f, 550.0f }));
+        t = stepAudio();
+        if (t.pitchWheel <= 0.5f || t.pitchWheelAdc <= 0x60) {
+            std::printf("UI TEST FAIL: pitch wheel drag up did not deflect (pb=%.3f adc=0x%02X)\n",
+                        t.pitchWheel, t.pitchWheelAdc);
+            return 1;
+        }
+        panel.mouseDown(makeMouseEvent(panel, { 100.0f, 100.0f }));
+        t = stepAudio();
+        if (std::fabs(t.pitchWheel) > 1e-4f || t.pitchWheelAdc != 0x40) {
+            std::printf("UI TEST FAIL: overlapping mouseDown left pitch wheel stuck (pb=%.3f adc=0x%02X)\n",
+                        t.pitchWheel, t.pitchWheelAdc);
+            return 1;
+        }
+
+        // 5d. Clicking lower readout in Synth Edit mode must NOT open Rhythm PopupMenu
+        OpenPSS480AudioProcessor::Telemetry editPreview{};
+        editPreview.pgmLoaded = true;
+        editPreview.latches[6] = static_cast<uint8_t>(kSegDigit[6] | 0x80);
+        panel.setPreviewTelemetry(editPreview, true);
+        panel.mouseDown(makeMouseEvent(panel, { 320.0f, 104.0f }));
+        if (juce::PopupMenu::dismissAllActiveMenus()) {
+            std::printf("UI TEST FAIL: clicking Synth Edit banner unexpectedly opened a PopupMenu\n");
+            return 1;
+        }
+        panel.setPreviewTelemetry({}, false);
+
+        // 5e. Host destroys editor while keybed note is held -> note must be released
+        panel.mouseDown(makeMouseEvent(panel, { 455.0f, 670.0f }));
+        t = stepAudio();
+        if (!t.activeKeys[48 - 36]) {
+            std::printf("UI TEST FAIL: C3 hold before teardown failed\n");
+            return 1;
+        }
+        ed.reset();
+        t = stepAudio();
         if (t.activeKeys[48 - 36]) {
             std::printf("UI TEST FAIL: destroying editor left mouse-held C3 key stuck on\n");
             return 1;
         }
+
+        // 5f. Host destroys editor while pitch wheel is deflected -> must spring-return to center
+        ed.reset(static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        ed->panel().mouseDown(makeMouseEvent(ed->panel(), { 47.0f, 614.0f }));
+        ed->panel().mouseDrag(makeMouseEvent(ed->panel(), { 47.0f, 550.0f }));
+        t = stepAudio();
+        if (t.pitchWheel <= 0.5f) {
+            std::printf("UI TEST FAIL: pitch wheel drag before teardown failed\n");
+            return 1;
+        }
+        ed.reset();
+        t = stepAudio();
+        if (std::fabs(t.pitchWheel) > 1e-4f || t.pitchWheelAdc != 0x40) {
+            std::printf("UI TEST FAIL: destroying editor left pitch wheel deflected (pb=%.3f adc=0x%02X)\n",
+                        t.pitchWheel, t.pitchWheelAdc);
+            return 1;
+        }
+
+        // 5g. Host destroys editor while async VOICES PopupMenu is open -> destructor itself must dismiss menu
+        ed.reset(static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        ed->focusLost(juce::Component::focusChangedByMouseClick);
+        ed->panel().mouseDown(makeMouseEvent(ed->panel(), { 580.0f, 18.0f })); // VOICES async PopupMenu
+        ed.reset();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        if (juce::PopupMenu::dismissAllActiveMenus()) {
+            std::printf("UI TEST FAIL: destroying editor left an orphaned async PopupMenu alive\n");
+            return 1;
+        }
     }
 
-    std::printf("UI & Wheel Self-Tests OK (clamp, MIDI PB/CC1 sync, reset, 3 editor sizes, async menu/editor teardown).\n");
+    std::printf("UI & Wheel Self-Tests OK (clamp, MIDI PB/CC1 sync, reset, 3 editor sizes, interaction & teardown safety).\n");
     return 0;
 }
 

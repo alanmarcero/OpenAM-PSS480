@@ -427,16 +427,13 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
 }
 
 PSS480Panel::~PSS480Panel() {
+    isDestroying_ = true;
+    if (popupMenuOpen_) {
+        popupMenuOpen_ = false;
+        juce::PopupMenu::dismissAllActiveMenus();
+    }
     fileChooser_.reset();
-    if (activeWheel_ == ActiveWheel::Pitch) {
-        processor_.setPitchWheel(0.0f);
-    }
-    if (pressedBtnIdx_ >= 0) {
-        handleButtonUp(pressedBtnIdx_);
-    }
-    if (mouseHeldMidiNote_ >= 36) {
-        processor_.setKeyboardNote(mouseHeldMidiNote_, false);
-    }
+    releaseActiveMouseInteractions();
     masterSlider_.setLookAndFeel(nullptr);
     fmSlider_.setLookAndFeel(nullptr);
     drumSlider_.setLookAndFeel(nullptr);
@@ -975,13 +972,33 @@ PSS480Panel::ActiveWheel PSS480Panel::hitTestWheel(juce::Point<float> p) const {
     return ActiveWheel::None;
 }
 
+void PSS480Panel::releaseActiveMouseInteractions() {
+    if (activeWheel_ == ActiveWheel::Pitch) {
+        pitchWheelUi_ = 0.0f;
+        processor_.setPitchWheel(0.0f);
+    }
+    activeWheel_ = ActiveWheel::None;
+
+    if (pressedBtnIdx_ >= 0) {
+        handleButtonUp(pressedBtnIdx_);
+        pressedBtnIdx_ = -1;
+    }
+
+    if (mouseHeldMidiNote_ >= 36) {
+        processor_.setKeyboardNote(mouseHeldMidiNote_, false);
+        mouseHeldMidiNote_ = -1;
+    }
+    keyDragActive_ = false;
+}
+
 void PSS480Panel::mouseMove(const juce::MouseEvent& e) {
     const auto p = e.position;
     const int hb = hitTestButton(p);
     const ActiveWheel hw = (hb < 0) ? hitTestWheel(p) : ActiveWheel::None;
     const int hk = (hb < 0 && hw == ActiveWheel::None) ? hitTestKey(p) : -1;
+    const bool inParamEdit = (telemetry_.latches[6] & 0x80) != 0;
     const bool vr = (hb < 0) && voiceReadoutHitRect_.contains(p);
-    const bool rr = (hb < 0) && rhythmReadoutHitRect_.contains(p);
+    const bool rr = (hb < 0) && rhythmReadoutHitRect_.contains(p) && (!telemetry_.pgmLoaded || !inParamEdit);
 
     if (hb != hoveredBtnIdx_ || hk != hoveredMidiNote_ || hw != hoveredWheel_ ||
         vr != voiceReadoutHovered_ || rr != rhythmReadoutHovered_) {
@@ -1017,9 +1034,8 @@ void PSS480Panel::mouseExit(const juce::MouseEvent&) {
 void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
     if (e.mods.isRightButtonDown()) return;
 
-    // Reset any stale press latch (e.g. if an async menu or OS dialog consumed a previous mouseUp).
-    pressedBtnIdx_ = -1;
-    activeWheel_ = ActiveWheel::None;
+    // Release any stale held wheel/button/key (e.g. if an async menu or OS dialog consumed a prior mouseUp).
+    releaseActiveMouseInteractions();
 
     const auto p = e.position;
 
@@ -1045,17 +1061,23 @@ void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
         return;
     }
 
+    if (!telemetry_.pgmLoaded && (voiceReadoutHitRect_.contains(p) || rhythmReadoutHitRect_.contains(p))) {
+        openRomChooser();
+        return;
+    }
     if (voiceReadoutHitRect_.contains(p)) {
         openVoiceCatalogMenu();
         return;
     }
-    if (rhythmReadoutHitRect_.contains(p)) {
+    const bool inParamEdit = (telemetry_.latches[6] & 0x80) != 0;
+    if (!inParamEdit && rhythmReadoutHitRect_.contains(p)) {
         openRhythmCatalogMenu();
         return;
     }
 
     const int note = hitTestKey(p);
     if (note >= 36 && note <= 84) {
+        keyDragActive_ = true;
         mouseHeldMidiNote_ = note;
         processor_.setKeyboardNote(note, true);
         repaint();
@@ -1079,7 +1101,7 @@ void PSS480Panel::mouseDrag(const juce::MouseEvent& e) {
         repaint();
         return;
     }
-    if (pressedBtnIdx_ >= 0) return;
+    if (!keyDragActive_) return;
 
     const int note = hitTestKey(e.position);
     if (note != mouseHeldMidiNote_) {
@@ -1095,28 +1117,14 @@ void PSS480Panel::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void PSS480Panel::mouseUp(const juce::MouseEvent&) {
-    if (activeWheel_ == ActiveWheel::Pitch) {
-        pitchWheelUi_ = 0.0f;
-        processor_.setPitchWheel(0.0f);
-        activeWheel_ = ActiveWheel::None;
-        repaint();
-        return;
-    }
-    if (activeWheel_ == ActiveWheel::Mod) {
-        activeWheel_ = ActiveWheel::None;
-        repaint();
-        return;
-    }
-    if (pressedBtnIdx_ >= 0) {
-        handleButtonUp(pressedBtnIdx_);
-        pressedBtnIdx_ = -1;
-        repaint();
-    }
-    if (mouseHeldMidiNote_ >= 36) {
-        processor_.setKeyboardNote(mouseHeldMidiNote_, false);
-        mouseHeldMidiNote_ = -1;
-        repaint();
-    }
+    const bool hadActive = (activeWheel_ != ActiveWheel::None)
+                        || (pressedBtnIdx_ >= 0)
+                        || (mouseHeldMidiNote_ >= 36)
+                        || keyDragActive_;
+    if (!hadActive) return;
+
+    releaseActiveMouseInteractions();
+    repaint();
 }
 
 void PSS480Panel::mouseDoubleClick(const juce::MouseEvent& e) {
@@ -1214,6 +1222,7 @@ void PSS480Panel::handleButtonDown(int idx) {
 }
 
 void PSS480Panel::handleButtonUp(int idx) {
+    if (idx < 0 || idx >= static_cast<int>(buttons_.size())) return;
     const auto& b = buttons_[idx];
     if (!b.momentaryHold) return;
     if (b.kind == ButtonKind::PanelMatrix) {
@@ -1245,9 +1254,16 @@ void PSS480Panel::openVoiceCatalogMenu() {
                      true, telemetry_.voiceNumber == 100 + b);
     }
 
+    popupMenuOpen_ = true;
     juce::Component::SafePointer<PSS480Panel> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withDeletionCheck(*this), [safeThis](int choice) {
-        if (safeThis == nullptr) return;
+        if (safeThis == nullptr || safeThis->isDestroying_) return;
+        safeThis->popupMenuOpen_ = false;
+        if (choice == 0) return;
+        if (!safeThis->telemetry_.pgmLoaded) {
+            safeThis->showStatusToast("Load a Yamaha PSS-480 / PSS-580 ROM first", true);
+            return;
+        }
         if (choice >= 1 && choice <= 100) {
             const int v = choice - 1;
             safeThis->processor_.selectVoiceByNumber(v);
@@ -1279,9 +1295,16 @@ void PSS480Panel::openRhythmCatalogMenu() {
         menu.addSubMenu(pad2(base) + " - " + pad2(base + 9) + "  (" + juce::String(pss480::kRhythmNames[base]) + " ...)", sub);
     }
 
+    popupMenuOpen_ = true;
     juce::Component::SafePointer<PSS480Panel> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withDeletionCheck(*this), [safeThis](int choice) {
-        if (safeThis == nullptr) return;
+        if (safeThis == nullptr || safeThis->isDestroying_) return;
+        safeThis->popupMenuOpen_ = false;
+        if (choice == 0) return;
+        if (!safeThis->telemetry_.pgmLoaded) {
+            safeThis->showStatusToast("Load a Yamaha PSS-480 / PSS-580 ROM first", true);
+            return;
+        }
         if (choice >= 1 && choice <= 100) {
             const int r = choice - 1;
             safeThis->processor_.selectRhythmByNumber(r);
@@ -1291,15 +1314,18 @@ void PSS480Panel::openRhythmCatalogMenu() {
 }
 
 void PSS480Panel::openRomChooser() {
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+    const auto downloads = home.getChildFile("Downloads");
+    const auto startDir = downloads.isDirectory() ? downloads : home;
     fileChooser_ = std::make_unique<juce::FileChooser>(
         "Select Yamaha PSS-480 / PSS-580 ROM (.zip / .bin) or SysEx (.syx)",
-        juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
+        startDir,
         "*.zip;*.bin;*.rom;*.syx");
 
     auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
     juce::Component::SafePointer<PSS480Panel> safeThis(this);
     fileChooser_->launchAsync(flags, [safeThis](const juce::FileChooser& fc) {
-        if (safeThis == nullptr) return;
+        if (safeThis == nullptr || safeThis->isDestroying_) return;
         const auto file = fc.getResult();
         if (!file.existsAsFile()) return;
         juce::String msg;
@@ -1312,9 +1338,11 @@ void PSS480Panel::openResetMenu() {
     juce::PopupMenu menu;
     menu.addItem(1, "Warm Reboot (Preserve 8 KB Battery SRAM)");
     menu.addItem(2, "Factory Cold Reset (Clear User Banks & SRAM)");
+    popupMenuOpen_ = true;
     juce::Component::SafePointer<PSS480Panel> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withDeletionCheck(*this), [safeThis](int choice) {
-        if (safeThis == nullptr) return;
+        if (safeThis == nullptr || safeThis->isDestroying_) return;
+        safeThis->popupMenuOpen_ = false;
         if (choice == 1) {
             safeThis->processor_.resetHardware(false);
             safeThis->showStatusToast("Warm reboot complete (CMOS SRAM preserved)");
@@ -1483,7 +1511,8 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
         const juce::Rectangle<float> patchBox(240.0f, 55.0f, 272.0f, 61.0f);
         g.setColour(juce::Colour(0xFF0E1215));
         g.fillRoundedRectangle(patchBox, 3.5f);
-        g.setColour((voiceReadoutHovered_ || rhythmReadoutHovered_) ? kPssMint.withAlpha(0.55f) : kPssMint.withAlpha(0.24f));
+        const juce::Colour boxAccent = telemetry_.pgmLoaded ? kPssMint : kPssCoral;
+        g.setColour((voiceReadoutHovered_ || rhythmReadoutHovered_) ? boxAccent.withAlpha(0.65f) : boxAccent.withAlpha(0.24f));
         g.drawRoundedRectangle(patchBox, 3.5f, 0.9f);
 
         const bool rhythmLed = (telemetry_.latches[0] & 0x80) != 0;

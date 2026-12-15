@@ -151,3 +151,7 @@ bool OpenPSS480AudioProcessorEditor::keyStateChanged(bool /*isKeyDown*/) {
     }
     return handled;
 }
+
+void OpenPSS480AudioProcessorEditor::focusLost(FocusChangeType) {
+    releaseAllQwertyNotes();
+}
