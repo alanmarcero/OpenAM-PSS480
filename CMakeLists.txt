@@ -1,11 +1,8 @@
-# OpenAM-PSS480 — Hardware-Level Yamaha PSS-480 / PSS-580 Emulator (VST3 / AU / LV2 / Standalone)
+# OpenAM-PSS480 — Hardware-Level Yamaha PSS-480 / PSS-580 Emulator (VST3 / AU / LV2 / CLAP / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
-    if(NOT CMAKE_OSX_ARCHITECTURES)
-        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
-    endif()
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -18,6 +15,10 @@ project(OpenPSS480 VERSION ${PSS480_VERSION} LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(CTest)
+enable_testing()
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/OpenAMSuite.cmake)
 
 # Pure C++17 hardware emulator core (zero JUCE dependency)
 add_library(pss480_core STATIC
@@ -37,9 +38,10 @@ option(PSS480_BUILD_TESTS "Build 65C02 CPU and PSS-480 hardware verification tes
 if(PSS480_BUILD_TESTS)
     add_executable(pss480_tests tests/pss480_tests.cpp)
     target_link_libraries(pss480_tests PRIVATE pss480_core)
+    add_test(NAME pss480_cpu_matrix_tests COMMAND pss480_tests)
 endif()
 
-# JUCE 8 VST3 / Standalone plugin + headless screenshot & VST3 host validator
+# JUCE 8 VST3 / AU / LV2 / CLAP / Standalone plugin + headless screenshot & validator
 option(PSS480_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
 if(PSS480_BUILD_PLUGIN)
     set(PSS480_JUCE_DIR "" CACHE PATH "Path to local JUCE 8 checkout (empty: FetchContent from GitHub)")
@@ -77,7 +79,7 @@ if(PSS480_BUILD_PLUGIN)
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         COPY_PLUGIN_AFTER_BUILD FALSE
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
@@ -107,8 +109,14 @@ if(PSS480_BUILD_PLUGIN)
             pss480_core
             OpenPSS480Data
             juce::juce_audio_utils
+            juce::juce_gui_extra
         PUBLIC
             juce::juce_recommended_config_flags)
+
+    openam_configure_audio_drivers(OpenPSS480)
+    openam_attach_low_latency_standalone(OpenPSS480 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+    openam_add_clap_target(OpenPSS480 "com.alanmarcero.openampss480" instrument synthesizer polyphonic stereo)
+    openam_sign_macos_bundles(OpenPSS480)
 
     option(PSS480_SNAPSHOT "Build headless UI screenshot and VST3 validation tool" ON)
     if(PSS480_SNAPSHOT)
@@ -129,6 +137,8 @@ if(PSS480_BUILD_PLUGIN)
             OpenPSS480Data
             juce::juce_audio_utils
             juce::juce_audio_processors
+            juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        add_test(NAME pss480_ui_suite_checks COMMAND OpenPSS480Shot --test-ui)
     endif()
 endif()

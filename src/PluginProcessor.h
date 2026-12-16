@@ -1,17 +1,29 @@
 #pragma once
 
 #include "hw/PSS480Board.h"
+#include "suite/AbSlots.h"
+#include "suite/ExtendedSettings.h"
+#include "suite/ExtendedSettingsDialog.h"
+#include "suite/LastSessionState.h"
+#include "suite/LockFreeQueue.h"
+#include "suite/MidiCcMapping.h"
+#include "suite/MidiOutFramer.h"
+#include "suite/ParameterUndo.h"
+#include "suite/PatchBankManager.h"
+#include "suite/SafetyLimiter.h"
+#include "suite/StandaloneAudioBridge.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <array>
 #include <atomic>
 #include <mutex>
+#include <string>
 #include <vector>
 
-class OpenPSS480AudioProcessor : public juce::AudioProcessor {
+class OpenPSS480AudioProcessor : public juce::AudioProcessor, private juce::Timer {
 public:
     OpenPSS480AudioProcessor();
-    ~OpenPSS480AudioProcessor() override = default;
+    ~OpenPSS480AudioProcessor() override;
 
     // JUCE AudioProcessor interface
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
@@ -37,18 +49,21 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    // ROM loading & auto-discovery (.zip archive or raw .bin files)
+    // ROM / SysEx / NVRAM I/O
     bool autoDiscoverAndLoadRoms();
     bool loadRomFile(const juce::File& file, juce::String& outMessage);
     bool loadSysExFile(const juce::File& file, juce::String& outMessage);
-    bool hasProgramRom() const { return pgmLoaded_.load(); }
-    bool hasWaveRom() const { return waveLoaded_.load(); }
+    bool exportVoiceSysex(const juce::File& file);
+    bool exportNvramBackup(const juce::File& file);
+    bool importNvramBackup(const juce::File& file);
+    bool hasProgramRom() const { return pgmLoaded_.load(std::memory_order_relaxed); }
+    bool hasWaveRom() const { return waveLoaded_.load(std::memory_order_relaxed); }
     juce::String romStatusText() const;
 
-    // Thread-safe hardware input from UI
+    // Lock-free hardware input from UI
     void setPanelButton(int row, int col, bool down);
     void pressPanelButtonPulse(int row, int col, int holdMs = 55);
-    void setKeyMatrixButton(int row, int col, bool down); // e.g. UP=(10,6), DOWN=(10,7)
+    void setKeyMatrixButton(int row, int col, bool down);
     void pressKeyMatrixPulse(int row, int col, int holdMs = 120);
     void setKeyboardNote(int midiNote, bool down);
     void setPitchWheel(float bipolarMinus1ToPlus1);
@@ -58,8 +73,9 @@ public:
     void selectRhythmByNumber(int rhythm0to99);
     void triggerStoreToBank(int bank0to4);
     void resetHardware(bool factoryClear);
+    void allNotesOff();
 
-    // Live UI telemetry snapshot
+    // Live UI telemetry snapshot (pure POD for lock-free TripleBuffer transport)
     struct Telemetry {
         bool pgmLoaded = false;
         bool waveLoaded = false;
@@ -74,14 +90,56 @@ public:
         uint32_t activeDrumMask = 0;
         float meterL = 0.0f;
         float meterR = 0.0f;
-        float pitchWheel = 0.0f;      // -1.0 .. +1.0 (center = 0.0)
-        float modWheel = 0.0f;        //  0.0 ..  1.0 (CC 1)
-        uint8_t pitchWheelAdc = 0x40; // Gate Array $1810 (0..127, center = 64)
+        float limiterGrDb = 0.0f;
+        bool clipped = false;
+        float cpuLoadPct = 0.0f;
+        float pitchWheel = 0.0f;
+        float modWheel = 0.0f;
+        uint8_t pitchWheelAdc = 0x40;
         std::array<pss480::YM3420Fm::VoiceTelemetry, 12> fmVoices{};
         std::array<float, 256> scope{};
-        std::array<bool, 49> activeKeys{}; // C2 (36) .. C6 (84)
+        std::array<bool, 49> activeKeys{};
     };
     Telemetry getTelemetry() const;
+    suite::HardwareRomInfo buildHardwareRomInfo() const;
+
+    // Shared Suite Layer API
+    MidiCcMapping& midiCc() { return midiCc_; }
+    const suite::ExtendedSettings& getExtendedSettings() const noexcept { return extSettings_; }
+    void applyExtendedSettings(const suite::ExtendedSettings& next);
+    suite::MtsEspClient& mtsClient() noexcept { return mtsEsp_; }
+    suite::PatchBankManager& patchManager() noexcept { return patchManager_; }
+    void rebuildPatchManagerBanks();
+    bool loadPatchRecord(const suite::PatchRecord& rec);
+    bool saveCurrentPatchToUserBank(const juce::String& name, const juce::String& bankId);
+    void revertToSavedPatch();
+    void initPatch();
+    void mutateCurrentPatch(float amount);
+    void copyPatchToClipboard();
+    bool pastePatchFromClipboard();
+    bool importPatchFile(const juce::File& file);
+    bool exportPatchPackZip(const juce::File& destZip);
+    bool createUserPatchBank(const juce::String& name);
+    bool renameUserPatchBank(const juce::String& bankId, const juce::String& newName);
+    bool duplicateUserPatchBank(const juce::String& bankId);
+    bool deleteUserPatchBank(const juce::String& bankId);
+    bool performUndo();
+    bool performRedo();
+    bool canUndo() const;
+    bool canRedo() const;
+    void selectAbSlot(int slot);
+    void copyActiveAbSlot();
+    int abActiveSlot() const noexcept { return abSlots_.activeSlot(); }
+    bool isPatchDirty() const noexcept { return patchDirty_.load(std::memory_order_relaxed); }
+    juce::File renderPreviewWav();
+    juce::File renderSeqMidiClip();
+
+    int savedEditorWidth() const noexcept { return savedEditorW_.load(std::memory_order_relaxed); }
+    int savedEditorHeight() const noexcept { return savedEditorH_.load(std::memory_order_relaxed); }
+    void setSavedEditorSize(int w, int h) noexcept {
+        savedEditorW_.store(w, std::memory_order_relaxed);
+        savedEditorH_.store(h, std::memory_order_relaxed);
+    }
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -89,54 +147,81 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     struct PendingCmd {
-        enum class Type {
+        enum class Type : uint8_t {
             PanelButton,
             KeyMatrix,
             KeyNote,
             PitchWheel,
             ModWheel,
-            MidiBytes,
-            Reset
+            MidiShort,
+            Reset,
+            Panic
         };
         Type type = Type::PanelButton;
         int a = 0;
         int b = 0;
         bool flag = false;
         int delaySamples = 0;
-        std::vector<uint8_t> midi;
+        uint8_t midiBytes[4]{};
+        uint8_t midiLen = 0;
     };
+
+    void timerCallback() override;
+    void enqueueCmd(const PendingCmd& cmd) noexcept;
+    void drainPendingCommandsLocked(int numSamples);
+    void drainMidiTxLocked(juce::MidiBuffer& midiMessages, int samplePos);
+    void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
+    void warmBootLocked(bool preserveSram);
+    void publishTelemetryLocked();
+    bool loadFromZipFile(const juce::File& zipFile, bool& gotPgm, bool& gotWave);
+    juce::MemoryBlock capturePatchStateBlock();
+    void applyPatchStateBlock(const juce::MemoryBlock& mb);
 
     pss480::PSS480Board board_;
     mutable std::mutex boardMutex_;
-    std::vector<PendingCmd> cmdQueue_;
-    std::mutex cmdMutex_;
 
-    std::atomic<bool> pgmLoaded_{false};
-    std::atomic<bool> waveLoaded_{false};
-    std::atomic<float> peakMeterL_{0.0f};
-    std::atomic<float> peakMeterR_{0.0f};
-    std::atomic<float> pitchWheelNorm_{0.0f};
-    std::atomic<float> modWheelNorm_{0.0f};
+    // Lock-free UI -> Audio queues & audio-thread delayed queue (zero heap allocs)
+    suite::SpscRing<PendingCmd, 256> uiCmdFifo_;
+    suite::SpscRing<uint8_t, 4096> sysexTxFifo_;
+    std::array<PendingCmd, 64> delayedCmds_{};
+    int delayedCmdCount_ = 0;
+    mutable suite::TripleBuffer<Telemetry> telemetryBuf_;
+
+    MidiCcMapping midiCc_{ apvts };
+    suite::StateUndoManager undo_;
+    suite::AbCompareSlots abSlots_;
+    suite::ExtendedSettings extSettings_;
+    mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
+    suite::MtsEspClient mtsEsp_;
+    suite::SafetyLimiter safetyLimiter_;
+    suite::MidiOutFramer<> midiOutFramer_;
+    suite::PatchBankManager patchManager_{ "OpenAM-PSS480" };
+    juce::File userBanksRoot_;
+    juce::MemoryBlock lastSavedBlock_;
+    juce::MemoryBlock clipboardBlock_;
+
+    std::atomic<bool> pgmLoaded_{ false };
+    std::atomic<bool> waveLoaded_{ false };
+    std::atomic<float> peakMeterL_{ 0.0f };
+    std::atomic<float> peakMeterR_{ 0.0f };
+    std::atomic<float> pitchWheelNorm_{ 0.0f };
+    std::atomic<float> modWheelNorm_{ 0.0f };
+    std::atomic<int> currentVoiceAtomic_{ 0 };
+    std::atomic<bool> patchDirty_{ false };
+    std::atomic<int> savedEditorW_{ 0 };
+    std::atomic<int> savedEditorH_{ 0 };
+
     juce::String pgmPath_;
     juce::String wavePath_;
+    std::string pgmSha256_;
+    uint32_t pgmCrc32_ = 0;
     double currentSampleRate_ = 48000.0;
+    bool hostWasPlaying_ = false;
+    double midiClockPhase_ = 0.0;
+    float lastCpuPct_ = 0.0f;
 
-    // Track MIDI & keyboard held notes for keyboard visual highlight
     std::array<std::atomic<bool>, 49> uiActiveKeys_{};
-
-    // MIDI TX stream assembler (YM3420 UART -> JUCE MidiBuffer)
-    uint8_t txRunningStatus_ = 0;
-    uint8_t txMsgBuf_[4] = {};
-    int txMsgExpected_ = 0;
-    int txMsgPos_ = 0;
-    bool txInSysEx_ = false;
-    std::vector<uint8_t> txSysExBuf_;
-
-    void enqueueCmd(PendingCmd cmd);
-    void processPendingCommands(int numSamples);
-    void drainMidiTx(juce::MidiBuffer& midiMessages, int samplePos);
-    void warmBootLocked(bool preserveSram);
-    bool loadFromZipFile(const juce::File& zipFile, bool& gotPgm, bool& gotWave);
+    suite::LastSessionState lastSession_{ *this, "OpenAM-PSS480" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenPSS480AudioProcessor)
 };

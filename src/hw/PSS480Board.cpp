@@ -68,11 +68,13 @@ void PSS480Board::reset(bool preserveSram) {
     keyMatrix_.fill(0);
     buttonMatrix_.fill(0);
 
-    midiRxPending_.clear();
+    midiRxHead_ = 0;
+    midiRxTail_ = 0;
     uartRxByte_ = 0;
     uartRxReady_ = false;
     uartRxCooldown_ = 0;
-    midiTxOut_.clear();
+    midiTxHead_ = 0;
+    midiTxTail_ = 0;
     uartCtrl_ = 0x1A;
     uartTxEmpty_ = true;
     uartTxCooldown_ = 0;
@@ -80,6 +82,10 @@ void PSS480Board::reset(bool preserveSram) {
     resampleFrac_ = 0.0;
     std::memset(histL_, 0, sizeof(histL_));
     std::memset(histR_, 0, sizeof(histR_));
+    std::memset(histFmL_, 0, sizeof(histFmL_));
+    std::memset(histFmR_, 0, sizeof(histFmR_));
+    std::memset(histDrL_, 0, sizeof(histDrL_));
+    std::memset(histDrR_, 0, sizeof(histDrR_));
     dcPrevInL_ = dcPrevOutL_ = 0.0f;
     dcPrevInR_ = dcPrevOutR_ = 0.0f;
     lpfStateL_ = lpfStateR_ = 0.0f;
@@ -107,17 +113,17 @@ void PSS480Board::updateIrqLine() {
 }
 
 void PSS480Board::stepUart() {
-    // 31,250 baud = 3,125 bytes/sec -> ~18.33 FM samples per byte at 57,291.67 Hz
-    constexpr int kSamplesPerMidiByte = 18;
+    // 31,250 baud = 3,125 bytes/sec -> ~18.33 FM samples per byte at 57,291.67 Hz (or 1 in Turbo mode)
+    const int samplesPerMidiByte = turboMidi_ ? 1 : 18;
 
     if (uartRxCooldown_ > 0) {
         --uartRxCooldown_;
     }
-    if (!uartRxReady_ && uartRxCooldown_ == 0 && !midiRxPending_.empty()) {
-        uartRxByte_ = midiRxPending_.front();
-        midiRxPending_.pop_front();
+    if (!uartRxReady_ && uartRxCooldown_ == 0 && midiRxHead_ != midiRxTail_) {
+        uartRxByte_ = midiRxRing_[midiRxTail_];
+        midiRxTail_ = (midiRxTail_ + 1) & (kMidiRingCap - 1);
         uartRxReady_ = true;
-        uartRxCooldown_ = kSamplesPerMidiByte;
+        uartRxCooldown_ = samplesPerMidiByte;
     }
 
     if (!uartTxEmpty_) {
@@ -264,14 +270,17 @@ void PSS480Board::write(uint16_t addr, uint8_t value) {
             uartCtrl_ = value;
             updateIrqLine();
             return;
-        case 0x0328: // MIDI UART TX Data
-            if (midiTxOut_.size() < 4096) {
-                midiTxOut_.push_back(value);
+        case 0x0328: { // MIDI UART TX Data
+            const size_t nextHead = (midiTxHead_ + 1) & (kMidiRingCap - 1);
+            if (nextHead != midiTxTail_) {
+                midiTxRing_[midiTxHead_] = value;
+                midiTxHead_ = nextHead;
             }
             uartTxEmpty_ = false;
-            uartTxCooldown_ = 18; // ~320 us at 31,250 baud
+            uartTxCooldown_ = turboMidi_ ? 1 : 18;
             updateIrqLine();
             return;
+        }
         default:
             ++ioStats_.unmappedWrites;
             ioStats_.lastUnmappedWriteAddr = addr;
@@ -306,9 +315,15 @@ void PSS480Board::write(uint16_t addr, uint8_t value) {
 }
 
 void PSS480Board::stepNativeSample(float& outL, float& outR) {
+    float fmL = 0.0f, fmR = 0.0f, drL = 0.0f, drR = 0.0f;
+    stepNativeSampleSplit(outL, outR, fmL, fmR, drL, drR);
+}
+
+void PSS480Board::stepNativeSampleSplit(float& outL, float& outR,
+                                        float& fmLOut, float& fmROut,
+                                        float& drLOut, float& drROut) {
     if (!pgmRomLoaded_) {
-        outL = 0.0f;
-        outR = 0.0f;
+        outL = outR = fmLOut = fmROut = drLOut = drROut = 0.0f;
         return;
     }
 
@@ -341,13 +356,12 @@ void PSS480Board::stepNativeSample(float& outL, float& outR) {
     const float fmMono = 0.5f * (fmL + fmR);
     chorusBuf_[chorusWritePos_] = fmMono;
     if (chorusWetMix_ > 0.0005f) {
-        // Classic Yamaha Symphonic: ~0.78 Hz quadrature L/R modulated delay (4.0..9.0 ms @ 57,291.67 Hz)
         constexpr float kTwoPi = 6.28318530718f;
         chorusLfoPhase_ += kTwoPi * 0.78f / static_cast<float>(YM3420Fm::kSampleRateHz);
         if (chorusLfoPhase_ >= kTwoPi) chorusLfoPhase_ -= kTwoPi;
 
         const float lfoL = std::sin(chorusLfoPhase_);
-        const float lfoR = -lfoL; // anti-phase stereo spread
+        const float lfoR = -lfoL;
         auto readDelay = [&](float delaySamples) -> float {
             float readPos = static_cast<float>(chorusWritePos_) - delaySamples;
             while (readPos < 0.0f) readPos += static_cast<float>(kChorusBufSize);
@@ -363,10 +377,14 @@ void PSS480Board::stepNativeSample(float& outL, float& outR) {
     }
     chorusWritePos_ = (chorusWritePos_ + 1) & (kChorusBufSize - 1);
 
-    float mixL = (fmStereoL * fmMix_ + drL * drumMix_) * masterGain_;
-    float mixR = (fmStereoR * fmMix_ + drR * drumMix_) * masterGain_;
+    fmLOut = fmStereoL * fmMix_ * masterGain_;
+    fmROut = fmStereoR * fmMix_ * masterGain_;
+    drLOut = drL * drumMix_ * masterGain_;
+    drROut = drR * drumMix_ * masterGain_;
 
-    // DC blocker (~6 Hz HPF)
+    float mixL = fmLOut + drLOut;
+    float mixR = fmROut + drROut;
+
     constexpr float kDcR = 0.9993f;
     const float hpL = mixL - dcPrevInL_ + kDcR * dcPrevOutL_;
     dcPrevInL_ = mixL;
@@ -376,7 +394,6 @@ void PSS480Board::stepNativeSample(float& outL, float& outR) {
     dcPrevOutR_ = hpR;
 
     if (analogFilterEnabled_) {
-        // Gentle 1-pole analog reconstruction LPF (~15.5 kHz @ 57.29 kHz) matching PSS-480 output op-amp RC stage
         constexpr float kAlpha = 0.72f;
         lpfStateL_ += kAlpha * (hpL - lpfStateL_);
         lpfStateR_ += kAlpha * (hpR - lpfStateR_);
@@ -387,7 +404,6 @@ void PSS480Board::stepNativeSample(float& outL, float& outR) {
         outR = hpR;
     }
 
-    // Soft limiter safety guard to prevent harsh digital clipping at extreme polyphony
     auto softClip = [](float x) -> float {
         if (x > 0.95f)  return 0.95f + 0.05f * std::tanh((x - 0.95f) * 4.0f);
         if (x < -0.95f) return -0.95f + 0.05f * std::tanh((x + 0.95f) * 4.0f);
@@ -395,8 +411,11 @@ void PSS480Board::stepNativeSample(float& outL, float& outR) {
     };
     outL = softClip(outL);
     outR = softClip(outR);
+    fmLOut = softClip(fmLOut);
+    fmROut = softClip(fmROut);
+    drLOut = softClip(drLOut);
+    drROut = softClip(drROut);
 
-    // Feed oscilloscope ring buffer (every 2nd native sample ≈ 28.6 kHz -> ~18 ms window)
     if ((nativeSampleCount_ & 1u) == 0u) {
         scopeBuf_[scopeWritePos_] = 0.5f * (outL + outR);
         scopeWritePos_ = (scopeWritePos_ + 1) & (kScopeSize - 1);
@@ -404,18 +423,34 @@ void PSS480Board::stepNativeSample(float& outL, float& outR) {
 }
 
 void PSS480Board::pushNativeSample(float& outL, float& outR) {
-    float sL = 0.0f, sR = 0.0f;
-    stepNativeSample(sL, sR);
+    float sL = 0.0f, sR = 0.0f, fmL = 0.0f, fmR = 0.0f, drL = 0.0f, drR = 0.0f;
+    stepNativeSampleSplit(sL, sR, fmL, fmR, drL, drR);
     histL_[0] = histL_[1]; histL_[1] = histL_[2]; histL_[2] = histL_[3]; histL_[3] = sL;
     histR_[0] = histR_[1]; histR_[1] = histR_[2]; histR_[2] = histR_[3]; histR_[3] = sR;
+    histFmL_[0] = histFmL_[1]; histFmL_[1] = histFmL_[2]; histFmL_[2] = histFmL_[3]; histFmL_[3] = fmL;
+    histFmR_[0] = histFmR_[1]; histFmR_[1] = histFmR_[2]; histFmR_[2] = histFmR_[3]; histFmR_[3] = fmR;
+    histDrL_[0] = histDrL_[1]; histDrL_[1] = histDrL_[2]; histDrL_[2] = histDrL_[3]; histDrL_[3] = drL;
+    histDrR_[0] = histDrR_[1]; histDrR_[1] = histDrR_[2]; histDrR_[2] = histDrR_[3]; histDrR_[3] = drR;
     outL = sL;
     outR = sR;
 }
 
 void PSS480Board::renderAudio(float* outL, float* outR, int numFrames, double hostSampleRate) {
+    renderAudioMulti(outL, outR, nullptr, nullptr, nullptr, nullptr, numFrames, hostSampleRate);
+}
+
+void PSS480Board::renderAudioMulti(float* mainL, float* mainR,
+                                   float* fmOutL, float* fmOutR,
+                                   float* drumOutL, float* drumOutR,
+                                   int numFrames, double hostSampleRate) {
     if (!pgmRomLoaded_ || numFrames <= 0 || hostSampleRate <= 1000.0) {
-        if (outL) std::memset(outL, 0, sizeof(float) * static_cast<size_t>(std::max(0, numFrames)));
-        if (outR) std::memset(outR, 0, sizeof(float) * static_cast<size_t>(std::max(0, numFrames)));
+        const size_t bytes = sizeof(float) * static_cast<size_t>(std::max(0, numFrames));
+        if (mainL) std::memset(mainL, 0, bytes);
+        if (mainR) std::memset(mainR, 0, bytes);
+        if (fmOutL) std::memset(fmOutL, 0, bytes);
+        if (fmOutR) std::memset(fmOutR, 0, bytes);
+        if (drumOutL) std::memset(drumOutL, 0, bytes);
+        if (drumOutR) std::memset(drumOutR, 0, bytes);
         return;
     }
 
@@ -428,16 +463,20 @@ void PSS480Board::renderAudio(float* outL, float* outR, int numFrames, double ho
             resampleFrac_ -= 1.0;
         }
         const float t = static_cast<float>(resampleFrac_);
-        const float l = hermite4(histL_[0], histL_[1], histL_[2], histL_[3], t);
-        const float r = hermite4(histR_[0], histR_[1], histR_[2], histR_[3], t);
-        if (outL) outL[i] = l;
-        if (outR) outR[i] = r;
+        if (mainL) mainL[i] = hermite4(histL_[0], histL_[1], histL_[2], histL_[3], t);
+        if (mainR) mainR[i] = hermite4(histR_[0], histR_[1], histR_[2], histR_[3], t);
+        if (fmOutL) fmOutL[i] = hermite4(histFmL_[0], histFmL_[1], histFmL_[2], histFmL_[3], t);
+        if (fmOutR) fmOutR[i] = hermite4(histFmR_[0], histFmR_[1], histFmR_[2], histFmR_[3], t);
+        if (drumOutL) drumOutL[i] = hermite4(histDrL_[0], histDrL_[1], histDrL_[2], histDrL_[3], t);
+        if (drumOutR) drumOutR[i] = hermite4(histDrR_[0], histDrR_[1], histDrR_[2], histDrR_[3], t);
     }
 }
 
 void PSS480Board::sendMidiByte(uint8_t byte) {
-    if (midiRxPending_.size() < 4096) {
-        midiRxPending_.push_back(byte);
+    const size_t nextHead = (midiRxHead_ + 1) & (kMidiRingCap - 1);
+    if (nextHead != midiRxTail_) {
+        midiRxRing_[midiRxHead_] = byte;
+        midiRxHead_ = nextHead;
     }
 }
 
@@ -449,9 +488,9 @@ void PSS480Board::sendMidiBytes(const uint8_t* data, size_t len) {
 }
 
 bool PSS480Board::popMidiTxByte(uint8_t& outByte) {
-    if (midiTxOut_.empty()) return false;
-    outByte = midiTxOut_.front();
-    midiTxOut_.pop_front();
+    if (midiTxHead_ == midiTxTail_) return false;
+    outByte = midiTxRing_[midiTxTail_];
+    midiTxTail_ = (midiTxTail_ + 1) & (kMidiRingCap - 1);
     return true;
 }
 
@@ -546,6 +585,32 @@ std::vector<uint8_t> PSS480Board::saveSramState() const {
 bool PSS480Board::loadSramState(const uint8_t* data, size_t size) {
     if (!data || size != kSramSize) return false;
     std::memcpy(sram_.data(), data, kSramSize);
+    return true;
+}
+
+std::vector<uint8_t> PSS480Board::saveLiveEditState() const {
+    // 8192B SRAM + 512B internal RAM + 12B displayLatches + 1B port31B + 1B romBank + 1B pitchWheel = 8719 bytes
+    std::vector<uint8_t> out;
+    out.reserve(kSramSize + internalRam_.size() + displayLatches_.size() + 3);
+    out.insert(out.end(), sram_.begin(), sram_.end());
+    out.insert(out.end(), internalRam_.begin(), internalRam_.end());
+    out.insert(out.end(), displayLatches_.begin(), displayLatches_.end());
+    out.push_back(port31B_);
+    out.push_back(romBank_);
+    out.push_back(pitchWheel_);
+    return out;
+}
+
+bool PSS480Board::loadLiveEditState(const uint8_t* data, size_t size) {
+    const size_t expected = kSramSize + internalRam_.size() + displayLatches_.size() + 3;
+    if (!data || size != expected) return false;
+    size_t off = 0;
+    std::memcpy(sram_.data(), data + off, kSramSize); off += kSramSize;
+    std::memcpy(internalRam_.data(), data + off, internalRam_.size()); off += internalRam_.size();
+    std::memcpy(displayLatches_.data(), data + off, displayLatches_.size()); off += displayLatches_.size();
+    port31B_ = data[off++];
+    romBank_ = data[off++] & 0x0F;
+    pitchWheel_ = data[off++] & 0x7F;
     return true;
 }
 
