@@ -26,6 +26,7 @@ add_library(pss480_core STATIC
     src/hw/YM3420Fm.cpp
     src/hw/YM3419Ryp7.cpp
     src/hw/PSS480Board.cpp)
+set_target_properties(pss480_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pss480_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(MSVC)
     target_compile_options(pss480_core PRIVATE /O2 /W3)
