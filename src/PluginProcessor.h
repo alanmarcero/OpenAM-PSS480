@@ -175,7 +175,7 @@ private:
     void publishTelemetryLocked();
     bool loadFromZipFile(const juce::File& zipFile, bool& gotPgm, bool& gotWave);
     juce::MemoryBlock capturePatchStateBlock();
-    void applyPatchStateBlock(const juce::MemoryBlock& mb);
+    void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
     pss480::PSS480Board board_;
     mutable std::mutex boardMutex_;
