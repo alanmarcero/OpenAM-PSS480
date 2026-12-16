@@ -1150,7 +1150,7 @@ bool OpenPSS480AudioProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
         }
         juce::MemoryBlock mb;
         if (rec.sourceFile.loadFileAsData(mb) && mb.getSize() > 0) {
-            applyPatchStateBlock(mb);
+            applyPatchStateBlock(mb, true);
             patchManager_.recordRecent(rec.uri);
             return true;
         }
@@ -1205,7 +1205,7 @@ void OpenPSS480AudioProcessor::mutateCurrentPatch(float amount) {
 void OpenPSS480AudioProcessor::copyPatchToClipboard() { clipboardBlock_ = capturePatchStateBlock(); }
 bool OpenPSS480AudioProcessor::pastePatchFromClipboard() {
     if (clipboardBlock_.getSize() == 0) return false;
-    applyPatchStateBlock(clipboardBlock_);
+    applyPatchStateBlock(clipboardBlock_, true);
     return true;
 }
 
@@ -1218,7 +1218,7 @@ bool OpenPSS480AudioProcessor::importPatchFile(const juce::File& file) {
     }
     juce::MemoryBlock mb;
     if (file.loadFileAsData(mb) && mb.getSize() > 0) {
-        applyPatchStateBlock(mb);
+        applyPatchStateBlock(mb, true);
         return true;
     }
     return false;
@@ -1296,12 +1296,25 @@ juce::MemoryBlock OpenPSS480AudioProcessor::capturePatchStateBlock() {
     return mb;
 }
 
-void OpenPSS480AudioProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
+void OpenPSS480AudioProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked) {
     if (mb.getSize() == 0) return;
     auto t = juce::ValueTree::readFromData(mb.getData(), mb.getSize());
     if (!t.isValid()) return;
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> preserved;
+    if (preserveLocked) {
+        const bool lockMaster = extSettings_.rt.lockMasterSection;
+        for (auto* p : getParameters()) {
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p)) {
+                const auto id = ranged->getParameterID();
+                if (midiCc_.isLocked(id) || (lockMaster && id == "masterGain"))
+                    preserved.emplace_back(ranged, ranged->getValue());
+            }
+        }
+    }
     if (auto paramsTree = t.getChildWithName(apvts.state.getType()); paramsTree.isValid())
         apvts.replaceState(paramsTree.createCopy());
+    for (const auto& [ranged, val] : preserved)
+        ranged->setValueNotifyingHost(val);
     if (const auto* lb = t.getProperty("live").getBinaryData(); lb != nullptr && lb->getSize() > 0) {
         std::lock_guard<std::mutex> lock(boardMutex_);
         board_.loadLiveEditState(static_cast<const uint8_t*>(lb->getData()), lb->getSize());

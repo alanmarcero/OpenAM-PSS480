@@ -505,6 +505,25 @@ int runUiAndWheelSelfTests() {
                 std::printf("UI TEST FAIL: lockMasterSection failed to preserve master volume/limiter\n");
                 return 1;
             }
+
+            // Regression: pastePatchFromClipboard preserves locked masterGain & locked parameters
+            if (auto* mg = proc2.apvts.getParameter("masterGain")) mg->setValueNotifyingHost(0.90f);
+            proc2.copyPatchToClipboard();
+            if (auto* mg = proc2.apvts.getParameter("masterGain")) mg->setValueNotifyingHost(0.24f);
+            if (auto* fm = proc2.apvts.getParameter("fmMix")) fm->setValueNotifyingHost(0.71f);
+            proc2.midiCc().setLocked("fmMix", true);
+            proc2.pastePatchFromClipboard();
+            const float pasteGain = proc2.apvts.getParameter("masterGain") != nullptr
+                                        ? proc2.apvts.getParameter("masterGain")->getValue()
+                                        : 0.0f;
+            const float pasteFm = proc2.apvts.getParameter("fmMix") != nullptr
+                                      ? proc2.apvts.getParameter("fmMix")->getValue()
+                                      : 0.0f;
+            proc2.midiCc().setLocked("fmMix", false);
+            if (std::fabs(pasteGain - 0.24f) > 0.01f || std::fabs(pasteFm - 0.71f) > 0.01f) {
+                std::printf("UI TEST FAIL: pastePatchFromClipboard clobbered locked masterGain or locked fmMix\n");
+                return 1;
+            }
         }
 
         // 6d. MidiOutFramer SysEx + interleaved realtime + channel message framing
