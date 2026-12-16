@@ -394,22 +394,27 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
     setSize(kLogicalW, kLogicalH);
     setOpaque(true);
 
-    auto setupSlider = [this](juce::Slider& s, juce::Colour accent, const juce::String& tip) {
+    auto setupSlider = [this](juce::Slider& s, juce::Colour accent, const juce::String& tip, double defVal) {
         s.setSliderStyle(juce::Slider::LinearHorizontal);
         s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        s.setDoubleClickReturnValue(true, defVal);
         s.setLookAndFeel(&sliderLaf_);
         s.setColour(juce::Slider::thumbColourId, accent);
         s.setTooltip(tip);
+        s.setTitle(tip);
+        s.addMouseListener(&controlListener_, false);
         addAndMakeVisible(s);
     };
 
-    setupSlider(masterSlider_, kPssCoral, "Master Output Volume");
-    setupSlider(fmSlider_, kPssMint, "YM3420 FM Synth Mix Level");
-    setupSlider(drumSlider_, kPssGold, "YM3419 RYP7 PCM Drum Mix Level");
+    setupSlider(masterSlider_, kPssCoral, "Master Output Volume", 0.95);
+    setupSlider(fmSlider_, kPssMint, "YM3420 FM Synth Mix Level", 1.0);
+    setupSlider(drumSlider_, kPssGold, "YM3419 RYP7 PCM Drum Mix Level", 1.0);
 
     lpfSwitch_.setButtonText("");
     lpfSwitch_.setLookAndFeel(&sliderLaf_);
     lpfSwitch_.setTooltip("Analog Output Low-Pass Reconstruction Filter (OFF / ON)");
+    lpfSwitch_.setTitle("Analog Output LPF");
+    lpfSwitch_.addMouseListener(&controlListener_, false);
     addAndMakeVisible(lpfSwitch_);
 
     masterAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -434,6 +439,10 @@ PSS480Panel::~PSS480Panel() {
     }
     fileChooser_.reset();
     releaseActiveMouseInteractions();
+    masterSlider_.removeMouseListener(&controlListener_);
+    fmSlider_.removeMouseListener(&controlListener_);
+    drumSlider_.removeMouseListener(&controlListener_);
+    lpfSwitch_.removeMouseListener(&controlListener_);
     masterSlider_.setLookAndFeel(nullptr);
     fmSlider_.setLookAndFeel(nullptr);
     drumSlider_.setLookAndFeel(nullptr);
@@ -1085,8 +1094,9 @@ void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
 }
 
 void PSS480Panel::mouseDrag(const juce::MouseEvent& e) {
+    const float fineScale = e.mods.isShiftDown() ? 0.25f : 1.0f;
     if (activeWheel_ == ActiveWheel::Pitch) {
-        const float dy = wheelDragStartY_ - e.position.y;
+        const float dy = (wheelDragStartY_ - e.position.y) * fineScale;
         const float travel = pitchWheelRect_.getHeight() * 0.46f;
         pitchWheelUi_ = std::clamp(wheelDragStartVal_ + dy / travel, -1.0f, 1.0f);
         processor_.setPitchWheel(pitchWheelUi_);
@@ -1094,7 +1104,7 @@ void PSS480Panel::mouseDrag(const juce::MouseEvent& e) {
         return;
     }
     if (activeWheel_ == ActiveWheel::Mod) {
-        const float dy = wheelDragStartY_ - e.position.y;
+        const float dy = (wheelDragStartY_ - e.position.y) * fineScale;
         const float travel = modWheelRect_.getHeight() * 0.85f;
         modWheelUi_ = std::clamp(wheelDragStartVal_ + dy / travel, 0.0f, 1.0f);
         processor_.setModWheel(modWheelUi_);
@@ -1142,7 +1152,54 @@ void PSS480Panel::mouseDoubleClick(const juce::MouseEvent& e) {
     }
 }
 
+void PSS480Panel::setScrollWheelEnabled(bool enabled) {
+    scrollWheelEnabled_ = enabled;
+    masterSlider_.setScrollWheelEnabled(enabled);
+    fmSlider_.setScrollWheelEnabled(enabled);
+    drumSlider_.setScrollWheelEnabled(enabled);
+}
+
+void PSS480Panel::notifyControlHover(juce::Component* comp, bool entered) {
+    if (!onHoverInfo) return;
+    if (!entered) {
+        onHoverInfo({}, {}, -1, false, false, {});
+        return;
+    }
+    juce::String id, name, val, desc;
+    if (comp == &masterSlider_) {
+        id = "masterGain"; name = "Master Volume";
+        val = juce::String(juce::roundToInt(masterSlider_.getValue() * 100.0)) + "%";
+        desc = "Analog output gain before safety limiter";
+    } else if (comp == &fmSlider_) {
+        id = "fmMix"; name = "FM Synth Level";
+        val = juce::String(juce::roundToInt(fmSlider_.getValue() * 100.0)) + "%";
+        desc = "YM3420 12-voice 2-op FM synth mix level";
+    } else if (comp == &drumSlider_) {
+        id = "drumMix"; name = "RYP7 Drum Level";
+        val = juce::String(juce::roundToInt(drumSlider_.getValue() * 100.0)) + "%";
+        desc = "YM3419 RYP7 8-channel PCM drum rompler level";
+    } else if (comp == &lpfSwitch_) {
+        id = "analogFilter"; name = "Analog Output LPF";
+        val = lpfSwitch_.getToggleState() ? "ON" : "OFF";
+        desc = "15.5 kHz reconstruction op-amp RC filter";
+    }
+    if (id.isEmpty()) return;
+    auto& cc = processor_.midiCc();
+    onHoverInfo(name, val, cc.assignment(id), cc.isLocked(id), cc.isLearning(id), desc);
+}
+
+void PSS480Panel::openControlMenu(juce::Component* comp) {
+    juce::String id;
+    if (comp == &masterSlider_) id = "masterGain";
+    else if (comp == &fmSlider_) id = "fmMix";
+    else if (comp == &drumSlider_) id = "drumMix";
+    else if (comp == &lpfSwitch_) id = "analogFilter";
+    if (id.isNotEmpty() && comp != nullptr)
+        processor_.midiCc().showMenu(id, *comp);
+}
+
 void PSS480Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (!scrollWheelEnabled_) return;
     const ActiveWheel target = hitTestWheel(e.position);
     // Only the continuous unipolar MOD wheel responds to scroll-wheel adjustment;
     // the spring-loaded PITCH wheel is drag-only so accidental trackpad scrolling never leaves pitch detuned.

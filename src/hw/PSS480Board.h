@@ -40,11 +40,20 @@ public:
 
     // Advance hardware by exact native FM samples (57,291.6667 Hz)
     void stepNativeSample(float& outL, float& outR);
+    void stepNativeSampleSplit(float& outL, float& outR,
+                               float& fmLOut, float& fmROut,
+                               float& drLOut, float& drROut);
 
     // Render stereo audio at any host sample rate via 4-point cubic Hermite resampling
     void renderAudio(float* outL, float* outR, int numFrames, double hostSampleRate);
+    void renderAudioMulti(float* mainL, float* mainR,
+                          float* fmOutL, float* fmOutR,
+                          float* drumOutL, float* drumOutR,
+                          int numFrames, double hostSampleRate);
 
-    // MIDI UART interface (31,250 baud)
+    // MIDI UART interface (31,250 baud or Turbo mode)
+    void setTurboMidi(bool turbo) { turboMidi_ = turbo; }
+    bool turboMidi() const { return turboMidi_; }
     void sendMidiBytes(const uint8_t* data, size_t len);
     void sendMidiByte(uint8_t byte);
     bool popMidiTxByte(uint8_t& outByte);
@@ -114,9 +123,11 @@ public:
     uint8_t read(uint16_t addr) override;
     void write(uint16_t addr, uint8_t value) override;
 
-    // Serialize/deserialize battery-backed SRAM (for DAW preset persistence)
+    // Serialize/deserialize battery-backed SRAM & live edit-buffer snapshot (for DAW preset persistence)
     std::vector<uint8_t> saveSramState() const;
     bool loadSramState(const uint8_t* data, size_t size);
+    std::vector<uint8_t> saveLiveEditState() const;
+    bool loadLiveEditState(const uint8_t* data, size_t size);
 
     // Unmapped I/O tracking (for hardware verification & bug hunt)
     struct IoStats {
@@ -158,13 +169,19 @@ private:
     std::array<uint8_t, 11> keyMatrix_{};
     std::array<uint8_t, 10> buttonMatrix_{};
 
-    // MIDI UART ($0320 RX data, $0321 status, $0327 ctrl, $0328 TX data)
-    std::deque<uint8_t> midiRxPending_; // host -> UART shift register
+    // MIDI UART ($0320 RX data, $0321 status, $0327 ctrl, $0328 TX data) — zero-alloc fixed ring buffers
+    static constexpr size_t kMidiRingCap = 8192;
+    std::array<uint8_t, kMidiRingCap> midiRxRing_{};
+    size_t  midiRxHead_ = 0;
+    size_t  midiRxTail_ = 0;
     uint8_t uartRxByte_ = 0;
     bool    uartRxReady_ = false;
     int     uartRxCooldown_ = 0;        // 31,250 baud pacing (~18 FM samples/byte)
+    bool    turboMidi_ = false;
 
-    std::deque<uint8_t> midiTxOut_;     // UART -> host
+    std::array<uint8_t, kMidiRingCap> midiTxRing_{};
+    size_t  midiTxHead_ = 0;
+    size_t  midiTxTail_ = 0;
     uint8_t uartCtrl_ = 0x1A;           // bit 2 (0x04) = TX IRQ enable
     bool    uartTxEmpty_ = true;
     int     uartTxCooldown_ = 0;
@@ -173,6 +190,10 @@ private:
     double resampleFrac_ = 0.0;
     float  histL_[4] = {};
     float  histR_[4] = {};
+    float  histFmL_[4] = {};
+    float  histFmR_[4] = {};
+    float  histDrL_[4] = {};
+    float  histDrR_[4] = {};
 
     // Post-DAC analog stage (DC blocker + subtle reconstruction LPF + Stereo Symphonic BBD chorus driven by $031B bit 0)
     float dcPrevInL_ = 0.0f, dcPrevOutL_ = 0.0f;

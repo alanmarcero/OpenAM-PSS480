@@ -21,6 +21,9 @@ public:
 
     // Optional headless preview override used by OpenPSS480Shot --demo-ui when proprietary ROMs are absent.
     void setPreviewTelemetry(const OpenPSS480AudioProcessor::Telemetry& preview, bool enabled);
+    void setScrollWheelEnabled(bool enabled);
+
+    std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
 
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
@@ -166,6 +169,20 @@ private:
     int animFrame_ = 0;
 
     // APVTS authentic horizontal slide controls (declared before attachments)
+    struct ControlMouseListener final : public juce::MouseListener {
+        PSS480Panel& owner;
+        explicit ControlMouseListener(PSS480Panel& o) : owner(o) {}
+        void mouseEnter(const juce::MouseEvent& e) override { owner.notifyControlHover(e.eventComponent, true); }
+        void mouseExit(const juce::MouseEvent& e) override { owner.notifyControlHover(e.eventComponent, false); }
+        void mouseDown(const juce::MouseEvent& e) override {
+            if (e.mods.isPopupMenu() || e.mods.isAltDown()) owner.openControlMenu(e.eventComponent);
+        }
+    } controlListener_{ *this };
+
+    void notifyControlHover(juce::Component* comp, bool entered);
+    void openControlMenu(juce::Component* comp);
+
+    bool scrollWheelEnabled_ = true;
     HardwareSliderLookAndFeel sliderLaf_;
     juce::Slider masterSlider_;
     juce::Slider fmSlider_;

@@ -1,6 +1,7 @@
 // Headless UI screenshot generator and real JUCE VST3 host validation tool for OpenAM-PSS480.
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "suite/MidiOutFramer.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <algorithm>
@@ -21,7 +22,9 @@ bool saveComponentPng(juce::Component& comp, const juce::String& relPath) {
         juce::Graphics g(img);
         comp.paintEntireComponent(g, false);
     }
-    juce::File outFile = juce::File::getCurrentWorkingDirectory().getChildFile(relPath);
+    juce::File outFile = juce::File::isAbsolutePath(relPath)
+                             ? juce::File(relPath)
+                             : juce::File::getCurrentWorkingDirectory().getChildFile(relPath);
     outFile.getParentDirectory().createDirectory();
     juce::FileOutputStream fos(outFile);
     if (!fos.openedOk()) {
@@ -411,7 +414,106 @@ int runUiAndWheelSelfTests() {
         }
     }
 
-    std::printf("UI & Wheel Self-Tests OK (clamp, MIDI PB/CC1 sync, reset, 3 editor sizes, interaction & teardown safety).\n");
+    // 6. Phase 0-3 Suite Regression Checks (v2/v1 state, multi-bus, MidiOutFramer, SysEx/MIDI export, QWERTY, overlays)
+    {
+        // 6a. Multi-output bus layout (Main + FM Out + Drum Out)
+        if (proc.getBusCount(false) != 3) {
+            std::printf("UI TEST FAIL: expected 3 output buses (Main + FM + Drums), got %d\n", proc.getBusCount(false));
+            return 1;
+        }
+
+        // 6b. v2 XML state persistence (APVTS + liveEditB64 + ExtendedSettings)
+        if (auto* p = proc.apvts.getParameter("fmMix"))
+            p->setValueNotifyingHost(p->convertTo0to1(1.25f));
+        auto ext = proc.getExtendedSettings();
+        ext.rt.ignoreProgramChange = true;
+        ext.rt.turboMidi = true;
+        proc.applyExtendedSettings(ext);
+
+        juce::MemoryBlock stateV2;
+        proc.getStateInformation(stateV2);
+        auto xmlV2 = juce::AudioProcessor::getXmlFromBinary(stateV2.getData(), int(stateV2.getSize()));
+        if (!xmlV2 || !xmlV2->hasTagName("OpenPSS480State") || !xmlV2->hasAttribute("liveEditB64")) {
+            std::printf("UI TEST FAIL: v2 state missing <OpenPSS480State> or liveEditB64\n");
+            return 1;
+        }
+        OpenPSS480AudioProcessor proc2;
+        proc2.setPlayConfigDetails(0, 2, 48000.0, 512);
+        proc2.prepareToPlay(48000.0, 512);
+        proc2.setStateInformation(stateV2.getData(), int(stateV2.getSize()));
+        if (std::fabs(proc2.apvts.getRawParameterValue("fmMix")->load() - 1.25f) > 0.02f ||
+            !proc2.getExtendedSettings().rt.ignoreProgramChange || !proc2.getExtendedSettings().rt.turboMidi) {
+            std::printf("UI TEST FAIL: v2 state did not restore APVTS or ExtendedSettings\n");
+            return 1;
+        }
+
+        // 6c. v1 binary ("P480") backward-compatibility restore
+        juce::MemoryBlock v1Blob;
+        {
+            juce::MemoryOutputStream mos(v1Blob, false);
+            mos.writeInt(static_cast<int>(0x50343830u));
+            mos.writeInt(1);
+            auto xml = proc.apvts.copyState().createXml();
+            mos.writeString(xml ? xml->toString() : juce::String());
+            mos.writeString("");
+            mos.writeString("");
+            std::array<uint8_t, 8192> zeroSram{};
+            mos.writeInt(8192);
+            mos.write(zeroSram.data(), zeroSram.size());
+        }
+        proc2.setStateInformation(v1Blob.getData(), static_cast<int>(v1Blob.getSize()));
+        if (std::fabs(proc2.apvts.getRawParameterValue("fmMix")->load() - 1.25f) > 0.02f) {
+            std::printf("UI TEST FAIL: v1 legacy P480 binary state restore failed\n");
+            return 1;
+        }
+
+        // 6d. MidiOutFramer SysEx + interleaved realtime + channel message framing
+        suite::MidiOutFramer<> framer;
+        juce::MidiBuffer outM;
+        const uint8_t bytes[] = { 0xF0, 0x43, 0x76, 0xF8, 0x00, 0x01, 0xF7, 0x90, 0x3C, 0x7F };
+        for (uint8_t b : bytes) framer.pushByteToMidiBuffer(b, 0, outM);
+        int sx = 0, clk = 0, nn = 0;
+        for (const auto m : outM) {
+            if (m.getMessage().isSysEx()) ++sx;
+            else if (m.getMessage().isMidiClock()) ++clk;
+            else if (m.getMessage().isNoteOn()) ++nn;
+        }
+        if (sx != 1 || clk != 1 || nn != 1) {
+            std::printf("UI TEST FAIL: MidiOutFramer failed (sx=%d clk=%d nn=%d)\n", sx, clk, nn);
+            return 1;
+        }
+
+        // 6e. SysEx .syx (39 bytes) + Drag-to-DAW MIDI clip (.mid) export + PatchBankManager
+        juce::File tmpSyx = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("pss480_verify.syx");
+        tmpSyx.deleteFile();
+        if (!proc.exportVoiceSysex(tmpSyx) || tmpSyx.getSize() != 39) {
+            std::printf("UI TEST FAIL: PSS-480 39-byte .syx export failed\n");
+            return 1;
+        }
+        tmpSyx.deleteFile();
+        juce::File midClip = proc.renderSeqMidiClip();
+        if (!midClip.existsAsFile() || midClip.getSize() < 32) {
+            std::printf("UI TEST FAIL: Drag-to-DAW MIDI clip export failed\n");
+            return 1;
+        }
+        midClip.deleteFile();
+
+        // 6f. QWERTY capture defaults OFF & overlays open/close cleanly
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> ed2(
+            static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        if (!ed2 || ed2->getWantsKeyboardFocus()) {
+            std::printf("UI TEST FAIL: QWERTY capture must default OFF in plugin editor\n");
+            return 1;
+        }
+        ed2->setBrowserOverlayVisible(true);
+        ed2->setBrowserOverlayVisible(false);
+        ed2->setSettingsOverlayVisible(true);
+        ed2->setSettingsOverlayVisible(false);
+        ed2->setFmEditorOverlayVisible(true);
+        ed2->setFmEditorOverlayVisible(false);
+    }
+
+    std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");
     return 0;
 }
 
@@ -534,6 +636,43 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && juce::String(argv[1]) == "--demo-ui") {
         return renderDemoUiSnapshots();
+    }
+    if (argc >= 3 && juce::String(argv[1]) == "--demo-single") {
+        OpenPSS480AudioProcessor proc;
+        proc.setPlayConfigDetails(0, 2, 48000.0, 512);
+        proc.prepareToPlay(48000.0, 512);
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
+            static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        ed->setSize(OpenPSS480AudioProcessorEditor::kWidth, OpenPSS480AudioProcessorEditor::kHeight);
+        OpenPSS480AudioProcessor::Telemetry hero{};
+        hero.pgmLoaded = true;
+        hero.waveLoaded = true;
+        hero.voiceNumber = 0;
+        hero.rhythmNumber = 0;
+        hero.tempoBpm = 120;
+        hero.stereoSymphonic = true;
+        hero.activeFmVoices = 5;
+        hero.meterL = 0.62f;
+        hero.meterR = 0.58f;
+        hero.modWheel = 0.28f;
+        hero.latches[1] = static_cast<uint8_t>(kSegDigit[0] | 0x80);
+        hero.latches[0] = kSegDigit[0];
+        hero.latches[6] = kSegDigit[1];
+        hero.latches[5] = kSegDigit[2];
+        hero.latches[4] = kSegDigit[0];
+        hero.latches[8] = 0x20;
+        hero.latches[10] = 0x10;
+        hero.latches[11] = 0x04;
+        const int heroNotes[5] = { 48, 60, 64, 67, 71 };
+        for (int i = 0; i < 5; ++i) {
+            hero.activeKeys[heroNotes[i] - 36] = true;
+            setMidiNoteFmVoice(hero.fmVoices[i], heroNotes[i], 0, 0, 1, 1, 27, 24, 7, 0.72f, 0.88f);
+        }
+        fillSynthScope(hero.scope, 3.0f, 1.35f, 2.0f, 0.4f);
+        ed->panel().setPreviewTelemetry(hero, true);
+        const bool ok = saveComponentPng(*ed, argv[2]);
+        ed.reset();
+        return ok ? 0 : 1;
     }
     if (argc >= 3 && juce::String(argv[1]) == "--dump-empty") {
         OpenPSS480AudioProcessor proc;
