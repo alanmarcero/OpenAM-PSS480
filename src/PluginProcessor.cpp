@@ -695,27 +695,28 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     }
     emitMidiClockIfNeededLocked(numSamples, hostBpm, hostPlaying);
 
-    auto mainBuf = getBusBuffer(buffer, false, 0);
-    float* outL = mainBuf.getWritePointer(0);
-    float* outR = mainBuf.getNumChannels() > 1 ? mainBuf.getWritePointer(1) : nullptr;
+    // Bounds-check bus pointers directly against buffer.getNumChannels() so 1-ch buffers never read OOB.
+    const int totalBufCh = buffer.getNumChannels();
+    const int bus0Ch = getChannelCountOfBus(false, 0);
+    const int mainCh = std::min(totalBufCh, std::max(1, bus0Ch));
+    float* outL = buffer.getWritePointer(0);
+    float* outR = (mainCh > 1) ? buffer.getWritePointer(1) : nullptr;
 
     float* fmL = nullptr;
     float* fmR = nullptr;
-    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled()) {
-        auto fmBus = getBusBuffer(buffer, false, 1);
-        if (fmBus.getNumChannels() >= 2) {
-            fmL = fmBus.getWritePointer(0);
-            fmR = fmBus.getWritePointer(1);
-        }
+    int chOff = bus0Ch;
+    const int bus1Ch = (getBusCount(false) > 1) ? getChannelCountOfBus(false, 1) : 0;
+    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled() && bus1Ch >= 2 && chOff + 2 <= totalBufCh) {
+        fmL = buffer.getWritePointer(chOff);
+        fmR = buffer.getWritePointer(chOff + 1);
     }
+    chOff += bus1Ch;
     float* drL = nullptr;
     float* drR = nullptr;
-    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled()) {
-        auto drBus = getBusBuffer(buffer, false, 2);
-        if (drBus.getNumChannels() >= 2) {
-            drL = drBus.getWritePointer(0);
-            drR = drBus.getWritePointer(1);
-        }
+    const int bus2Ch = (getBusCount(false) > 2) ? getChannelCountOfBus(false, 2) : 0;
+    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled() && bus2Ch >= 2 && chOff + 2 <= totalBufCh) {
+        drL = buffer.getWritePointer(chOff);
+        drR = buffer.getWritePointer(chOff + 1);
     }
 
     auto handleMidiMsg = [&](const juce::MidiMessage& msg) {
@@ -891,98 +892,132 @@ void OpenPSS480AudioProcessor::setStateInformation(const void* data, int sizeInB
     if (!data || sizeInBytes < 8) return;
     if (lastSession_.shouldIgnoreIncomingState()) return;
 
-    auto suppress = lastSession_.suppressMarkingDirty();
-
-    // Check legacy v1 binary blob ("P480" header) first for 100% backward compatibility!
-    if (sizeInBytes >= 16) {
-        juce::MemoryInputStream mis(data, static_cast<size_t>(sizeInBytes), false);
-        const uint32_t magic = static_cast<uint32_t>(mis.readInt());
-        const uint32_t ver = static_cast<uint32_t>(mis.readInt());
-        if (magic == kStateMagic && ver == kStateVersion) {
-            const juce::String xmlStr = mis.readString();
-            if (xmlStr.isNotEmpty()) {
-                if (auto xml = juce::parseXML(xmlStr))
-                    apvts.replaceState(juce::ValueTree::fromXml(*xml));
-            }
-            const juce::String savedPgm = mis.readString();
-            const juce::String savedWave = mis.readString();
-            if (!pgmLoaded_.load(std::memory_order_relaxed) && savedPgm.isNotEmpty()) {
-                juce::String msg; loadRomFile(juce::File(savedPgm), msg);
-            }
-            if (!waveLoaded_.load(std::memory_order_relaxed) && savedWave.isNotEmpty()) {
-                juce::String msg; loadRomFile(juce::File(savedWave), msg);
-            }
-            const int sramLen = mis.readInt();
-            if (sramLen == static_cast<int>(pss480::PSS480Board::kSramSize) && mis.getNumBytesRemaining() >= sramLen) {
-                std::vector<uint8_t> sram(static_cast<size_t>(sramLen));
-                mis.read(sram.data(), sramLen);
-                std::lock_guard<std::mutex> lock(boardMutex_);
-                board_.loadSramState(sram.data(), sram.size());
-                if (board_.hasProgramRom()) warmBootLocked(true);
-                publishTelemetryLocked();
-            }
-            lastSavedBlock_ = capturePatchStateBlock();
-            lastSession_.onExternalStateRestored();
-            return;
-        }
-    }
-
-    // Modern v2 XML state (<OpenPSS480State>)
-    auto xml = getXmlFromBinary(data, sizeInBytes);
-    if (!xml) return;
-    juce::ValueTree root = juce::ValueTree::fromXml(*xml);
-    if (!root.isValid()) return;
-
-    if (auto paramsTree = root.getChildWithName(apvts.state.getType()); paramsTree.isValid())
-        apvts.replaceState(paramsTree.createCopy());
-
-    const juce::String savedPgm = root.getProperty("pgmPath").toString();
-    const juce::String savedWave = root.getProperty("wavePath").toString();
-    if (savedPgm.isNotEmpty() && savedPgm != pgmPath_) {
-        juce::String msg; loadRomFile(juce::File(savedPgm), msg);
-    }
-    if (savedWave.isNotEmpty() && savedWave != wavePath_) {
-        juce::String msg; loadRomFile(juce::File(savedWave), msg);
-    }
-
-    const juce::String sramB64 = root.getProperty("sramB64").toString();
-    const juce::String liveB64 = root.getProperty("liveEditB64").toString();
+    bool restoredOk = false;
     {
-        std::lock_guard<std::mutex> lock(boardMutex_);
-        if (sramB64.isNotEmpty()) {
-            juce::MemoryBlock mb;
-            if (mb.fromBase64Encoding(sramB64) && mb.getSize() == pss480::PSS480Board::kSramSize) {
-                board_.loadSramState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
-                if (board_.hasProgramRom()) warmBootLocked(true);
+        auto suppress = lastSession_.suppressMarkingDirty();
+
+        bool prevLock = false;
+        float prevMasterDb = 0.0f;
+        int prevLimiterMode = 0;
+        float prevCeilingDb = -0.3f;
+        {
+            std::lock_guard<std::mutex> lock(boardMutex_);
+            prevLock = extSettings_.rt.lockMasterSection;
+            prevMasterDb = extSettings_.rt.masterVolumeDb;
+            prevLimiterMode = extSettings_.rt.limiterMode;
+            prevCeilingDb = extSettings_.rt.limiterCeilingDb;
+        }
+        auto* masterGainParam = apvts.getParameter("masterGain");
+        const float prevMasterGainNorm = masterGainParam != nullptr ? masterGainParam->getValue() : 0.75f;
+
+        // Check legacy v1 binary blob ("P480" header) first for 100% backward compatibility!
+        bool handledLegacyV1 = false;
+        if (sizeInBytes >= 16) {
+            juce::MemoryInputStream mis(data, static_cast<size_t>(sizeInBytes), false);
+            const uint32_t magic = static_cast<uint32_t>(mis.readInt());
+            const uint32_t ver = static_cast<uint32_t>(mis.readInt());
+            if (magic == kStateMagic && ver == kStateVersion) {
+                handledLegacyV1 = true;
+                const juce::String xmlStr = mis.readString();
+                if (xmlStr.isNotEmpty()) {
+                    if (auto xml = juce::parseXML(xmlStr))
+                        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+                }
+                if (prevLock && masterGainParam != nullptr)
+                    masterGainParam->setValueNotifyingHost(prevMasterGainNorm);
+                const juce::String savedPgm = mis.readString();
+                const juce::String savedWave = mis.readString();
+                if (!pgmLoaded_.load(std::memory_order_relaxed) && savedPgm.isNotEmpty()) {
+                    juce::String msg; loadRomFile(juce::File(savedPgm), msg);
+                }
+                if (!waveLoaded_.load(std::memory_order_relaxed) && savedWave.isNotEmpty()) {
+                    juce::String msg; loadRomFile(juce::File(savedWave), msg);
+                }
+                const int sramLen = mis.readInt();
+                if (sramLen == static_cast<int>(pss480::PSS480Board::kSramSize) && mis.getNumBytesRemaining() >= sramLen) {
+                    std::vector<uint8_t> sram(static_cast<size_t>(sramLen));
+                    mis.read(sram.data(), sramLen);
+                    std::lock_guard<std::mutex> lock(boardMutex_);
+                    board_.loadSramState(sram.data(), sram.size());
+                    if (board_.hasProgramRom()) warmBootLocked(true);
+                    publishTelemetryLocked();
+                }
+                lastSavedBlock_ = capturePatchStateBlock();
+                restoredOk = true;
             }
         }
-        // Overlay live unsaved edit buffer AFTER warm boot so unsaved panel edits survive DAW reload!
-        if (liveB64.isNotEmpty()) {
-            juce::MemoryBlock mb;
-            if (mb.fromBase64Encoding(liveB64))
-                board_.loadLiveEditState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
-        }
-        midiCc_.restoreState(root);
-        if (auto abTree = root.getChildWithName("OpenAMAbCompare"); abTree.isValid()) {
-            if (auto abXml = abTree.createXml()) abSlots_.fromXml(abXml.get());
-        }
-        if (auto extTree = root.getChildWithName("OpenAMExtendedSettings"); extTree.isValid()) {
-            if (auto extXml = extTree.createXml()) {
-                suite::ExtendedSettings restored;
-                restored.fromXml(extXml.get());
-                extSettings_ = restored;
-                rtSettings_.publish(extSettings_.rt);
+
+        if (!handledLegacyV1) {
+            // Modern v2 XML state (<OpenPSS480State>)
+            auto xml = getXmlFromBinary(data, sizeInBytes);
+            if (xml) {
+                juce::ValueTree root = juce::ValueTree::fromXml(*xml);
+                if (root.isValid()) {
+                    if (auto paramsTree = root.getChildWithName(apvts.state.getType()); paramsTree.isValid())
+                        apvts.replaceState(paramsTree.createCopy());
+                    if (prevLock && masterGainParam != nullptr)
+                        masterGainParam->setValueNotifyingHost(prevMasterGainNorm);
+
+                    const juce::String savedPgm = root.getProperty("pgmPath").toString();
+                    const juce::String savedWave = root.getProperty("wavePath").toString();
+                    if (savedPgm.isNotEmpty() && savedPgm != pgmPath_) {
+                        juce::String msg; loadRomFile(juce::File(savedPgm), msg);
+                    }
+                    if (savedWave.isNotEmpty() && savedWave != wavePath_) {
+                        juce::String msg; loadRomFile(juce::File(savedWave), msg);
+                    }
+
+                    const juce::String sramB64 = root.getProperty("sramB64").toString();
+                    const juce::String liveB64 = root.getProperty("liveEditB64").toString();
+                    {
+                        std::lock_guard<std::mutex> lock(boardMutex_);
+                        if (sramB64.isNotEmpty()) {
+                            juce::MemoryBlock mb;
+                            if (mb.fromBase64Encoding(sramB64) && mb.getSize() == pss480::PSS480Board::kSramSize) {
+                                board_.loadSramState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                                if (board_.hasProgramRom()) warmBootLocked(true);
+                            }
+                        }
+                        // Overlay live unsaved edit buffer AFTER warm boot so unsaved panel edits survive DAW reload!
+                        if (liveB64.isNotEmpty()) {
+                            juce::MemoryBlock mb;
+                            if (mb.fromBase64Encoding(liveB64))
+                                board_.loadLiveEditState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                        }
+                        midiCc_.restoreState(root);
+                        if (auto abTree = root.getChildWithName("OpenAMAbCompare"); abTree.isValid()) {
+                            if (auto abXml = abTree.createXml()) abSlots_.fromXml(abXml.get());
+                        }
+                        if (auto extTree = root.getChildWithName("OpenAMExtendedSettings"); extTree.isValid()) {
+                            if (auto extXml = extTree.createXml()) {
+                                suite::ExtendedSettings restored;
+                                restored.fromXml(extXml.get());
+                                if (prevLock) {
+                                    restored.rt.lockMasterSection = true;
+                                    restored.rt.masterVolumeDb = prevMasterDb;
+                                    restored.rt.limiterMode = prevLimiterMode;
+                                    restored.rt.limiterCeilingDb = prevCeilingDb;
+                                }
+                                extSettings_ = restored;
+                                rtSettings_.publish(extSettings_.rt);
+                            }
+                        }
+                        if (root.hasProperty("editorWidth"))
+                            savedEditorW_.store(int(root.getProperty("editorWidth")), std::memory_order_relaxed);
+                        if (root.hasProperty("editorHeight"))
+                            savedEditorH_.store(int(root.getProperty("editorHeight")), std::memory_order_relaxed);
+                        publishTelemetryLocked();
+                    }
+
+                    lastSavedBlock_ = capturePatchStateBlock();
+                    restoredOk = true;
+                }
             }
         }
-        if (root.hasProperty("editorWidth"))
-            savedEditorW_.store(int(root.getProperty("editorWidth")), std::memory_order_relaxed);
-        if (root.hasProperty("editorHeight"))
-            savedEditorH_.store(int(root.getProperty("editorHeight")), std::memory_order_relaxed);
-        publishTelemetryLocked();
     }
 
-    lastSavedBlock_ = capturePatchStateBlock();
-    lastSession_.onExternalStateRestored();
+    if (restoredOk)
+        lastSession_.onExternalStateRestored();
 }
 
 OpenPSS480AudioProcessor::Telemetry OpenPSS480AudioProcessor::getTelemetry() const {

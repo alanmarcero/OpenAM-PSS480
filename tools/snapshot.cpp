@@ -467,6 +467,46 @@ int runUiAndWheelSelfTests() {
             return 1;
         }
 
+        // 6c2. Regression: mono 1-channel 2048-sample buffer under stereo bus layout never reads OOB
+        {
+            juce::AudioBuffer<float> monoBuf(1, 2048);
+            monoBuf.clear();
+            juce::MidiBuffer mm;
+            mm.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+            proc2.processBlock(monoBuf, mm);
+            for (int i = 0; i < monoBuf.getNumSamples(); ++i) {
+                if (!std::isfinite(monoBuf.getSample(0, i))) {
+                    std::printf("UI TEST FAIL: mono 1-ch buffer produced non-finite sample\n");
+                    return 1;
+                }
+            }
+        }
+
+        // 6c3. Regression: lockMasterSection preserves master volume & limiter across setStateInformation()
+        {
+            juce::MemoryBlock stateV2;
+            proc.getStateInformation(stateV2);
+            auto lockExt = proc2.getExtendedSettings();
+            lockExt.rt.lockMasterSection = true;
+            lockExt.rt.masterVolumeDb = -5.0f;
+            lockExt.rt.limiterMode = 2;
+            proc2.applyExtendedSettings(lockExt);
+            if (auto* mg = proc2.apvts.getParameter("masterGain"))
+                mg->setValueNotifyingHost(0.37f);
+            proc2.setStateInformation(stateV2.getData(), static_cast<int>(stateV2.getSize()));
+            const auto afterExt = proc2.getExtendedSettings();
+            const float lockedGain = proc2.apvts.getParameter("masterGain") != nullptr
+                                         ? proc2.apvts.getParameter("masterGain")->getValue()
+                                         : 0.0f;
+            if (!afterExt.rt.lockMasterSection
+                || std::fabs(afterExt.rt.masterVolumeDb - (-5.0f)) > 0.01f
+                || afterExt.rt.limiterMode != 2
+                || std::fabs(lockedGain - 0.37f) > 0.01f) {
+                std::printf("UI TEST FAIL: lockMasterSection failed to preserve master volume/limiter\n");
+                return 1;
+            }
+        }
+
         // 6d. MidiOutFramer SysEx + interleaved realtime + channel message framing
         suite::MidiOutFramer<> framer;
         juce::MidiBuffer outM;
