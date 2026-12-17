@@ -53,7 +53,8 @@ bool YM3419Ryp7::loadWaveRom(const uint8_t* data, size_t size) {
             // 12-bit packed PCM: every 3 bytes -> 2 signed 12-bit samples
             // s0 = (b0 << 4) | (b1 & 0x0F), s1 = (b2 << 4) | (b1 >> 4)
             dst.reserve(((endByte - startByte) / 3u) * 2u);
-            for (size_t pos = startByte; pos + 2 < endByte; pos += 3) {
+            size_t pos = startByte;
+            for (; pos + 2 < endByte; pos += 3) {
                 const uint8_t b0 = waveRom_[pos];
                 const uint8_t b1 = waveRom_[pos + 1];
                 const uint8_t b2 = waveRom_[pos + 2];
@@ -65,6 +66,13 @@ bool YM3419Ryp7::loadWaveRom(const uint8_t* data, size_t size) {
 
                 dst.push_back(static_cast<int16_t>(v0 << 4));
                 dst.push_back(static_cast<int16_t>(v1 << 4));
+            }
+            if (pos + 1 < endByte) {
+                const uint8_t b0 = waveRom_[pos];
+                const uint8_t b1 = waveRom_[pos + 1];
+                int32_t v0 = (static_cast<int32_t>(b0) << 4) | (b1 & 0x0F);
+                if (v0 >= 2048) v0 -= 4096;
+                dst.push_back(static_cast<int16_t>(v0 << 4));
             }
         }
     }
@@ -117,6 +125,11 @@ void YM3419Ryp7::writeReg(uint8_t reg, uint8_t value) {
 }
 
 void YM3419Ryp7::stepSample(double hostRateHz, float& outL, float& outR) {
+    if (hostRateHz <= 0.0) {
+        outL = 0.0f;
+        outR = 0.0f;
+        return;
+    }
     float sumL = 0.0f;
     float sumR = 0.0f;
     const double baseStep = kBaseSampleRateHz / hostRateHz;
@@ -130,10 +143,9 @@ void YM3419Ryp7::stepSample(double hostRateHz, float& outL, float& outR) {
             ch.active = false;
             continue;
         }
-        const size_t idx1 = (idx0 + 1 < n) ? (idx0 + 1) : idx0;
         const float frac = static_cast<float>(ch.pos - static_cast<double>(idx0));
         const float s0 = static_cast<float>(samples[idx0]) / 32768.0f;
-        const float s1 = static_cast<float>(samples[idx1]) / 32768.0f;
+        const float s1 = (idx0 + 1 < n) ? (static_cast<float>(samples[idx0 + 1]) / 32768.0f) : 0.0f;
         const float s = s0 + (s1 - s0) * frac;
 
         sumL += s * ch.gainL;

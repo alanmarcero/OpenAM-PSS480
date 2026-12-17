@@ -195,10 +195,17 @@ private:
     float  histDrL_[4] = {};
     float  histDrR_[4] = {};
 
-    // Post-DAC analog stage (DC blocker + subtle reconstruction LPF + Stereo Symphonic BBD chorus driven by $031B bit 0)
+    // Post-DAC analog stage (DC blocker + 4th-order Butterworth reconstruction LPF + Stereo Symphonic BBD chorus)
+    struct Biquad {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float z1L = 0.0f, z2L = 0.0f, z1R = 0.0f, z2R = 0.0f;
+        void reset() { z1L = z2L = z1R = z2R = 0.0f; }
+    };
     float dcPrevInL_ = 0.0f, dcPrevOutL_ = 0.0f;
     float dcPrevInR_ = 0.0f, dcPrevOutR_ = 0.0f;
-    float lpfStateL_ = 0.0f, lpfStateR_  = 0.0f;
+    double reconHostRate_ = 0.0;
+    Biquad recon1_{};
+    Biquad recon2_{};
     static constexpr int kChorusBufSize = 2048;
     std::array<float, kChorusBufSize> chorusBuf_{};
     int   chorusWritePos_ = 0;
@@ -222,6 +229,7 @@ private:
     void stepUart();
     uint8_t readMatrixPort() const;
     void pushNativeSample(float& outL, float& outR);
+    void updateReconFilter(double hostSampleRate);
 };
 
 } // namespace pss480
