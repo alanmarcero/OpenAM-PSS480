@@ -367,9 +367,10 @@ void PSS480Board::stepNativeSampleSplit(float& outL, float& outR,
         auto readDelay = [&](float delaySamples) -> float {
             float readPos = static_cast<float>(chorusWritePos_) - delaySamples;
             while (readPos < 0.0f) readPos += static_cast<float>(kChorusBufSize);
-            const int i0 = static_cast<int>(readPos) & (kChorusBufSize - 1);
+            const int ip = static_cast<int>(readPos);
+            const int i0 = ip & (kChorusBufSize - 1);
             const int i1 = (i0 + 1) & (kChorusBufSize - 1);
-            const float f = readPos - std::floor(readPos);
+            const float f = readPos - static_cast<float>(ip);
             return chorusBuf_[i0] + (chorusBuf_[i1] - chorusBuf_[i0]) * f;
         };
         const float wetL = readDelay(360.0f + 135.0f * lfoL);
@@ -412,9 +413,10 @@ void PSS480Board::stepNativeSampleSplit(float& outL, float& outR,
         outR = hpR;
     }
 
+    // C^1-continuous soft-clip knee at +-0.95 (0.05 * 20.0 = 1.0 slope match)
     auto softClip = [](float x) -> float {
-        if (x > 0.95f)  return 0.95f + 0.05f * std::tanh((x - 0.95f) * 4.0f);
-        if (x < -0.95f) return -0.95f + 0.05f * std::tanh((x + 0.95f) * 4.0f);
+        if (x > 0.95f)  return 0.95f + 0.05f * std::tanh((x - 0.95f) * 20.0f);
+        if (x < -0.95f) return -0.95f + 0.05f * std::tanh((x + 0.95f) * 20.0f);
         return x;
     };
     outL = softClip(outL);
