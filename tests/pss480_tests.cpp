@@ -717,6 +717,20 @@ int main(int argc, char** argv) {
             }
             CHECK(pDry < 0.005f && pRev > pDry * 3.0f, "YM3420 egReverb tail (dry=%.5f rev=%.5f)", pDry, pRev);
         }
+        {
+            // Regression: WDC 65C02 BCD ADC V flag reflects post-low-nibble-adjust sum (0x00+0x79+1 -> 0x80, V=1)
+            struct FlatBus : pss480::Bus65C02 {
+                std::array<uint8_t, 65536> m{};
+                uint8_t read(uint16_t a) override { return m[a]; }
+                void write(uint16_t a, uint8_t v) override { m[a] = v; }
+            } fb;
+            fb.m[0x2000] = 0x69; fb.m[0x2001] = 0x79;
+            pss480::Cpu65C02 cpu;
+            cpu.A = 0x00; cpu.P = pss480::Cpu65C02::FLAG_U | pss480::Cpu65C02::FLAG_D | pss480::Cpu65C02::FLAG_C;
+            cpu.PC = 0x2000;
+            cpu.step(fb);
+            CHECK(cpu.A == 0x80 && (cpu.P & pss480::Cpu65C02::FLAG_V) != 0, "65C02 BCD ADC sets V from intermediate sum");
+        }
     }
 
     std::printf("\n=== Summary: %d failure(s) ===\n", gFailures);

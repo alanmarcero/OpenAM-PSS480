@@ -29,8 +29,9 @@ void Cpu65C02::doAdc(uint8_t val) {
             lo += 6;
             hi += 0x10;
         }
-        const uint16_t binSum = static_cast<uint16_t>(A) + val + carry;
-        const bool overflow = (~(A ^ val) & (A ^ static_cast<uint8_t>(binSum)) & 0x80) != 0;
+        // WDC 65C02 BCD addition: V reflects intermediate (post-low-nibble-adjust) sum, N/Z reflect final result
+        const uint8_t mid = static_cast<uint8_t>((hi & 0xF0) | (lo & 0x0F));
+        const bool overflow = (~(A ^ val) & (A ^ mid) & 0x80) != 0;
         if (hi > 0x90) {
             hi += 0x60;
         }
