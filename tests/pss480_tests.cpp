@@ -671,6 +671,52 @@ int main(int argc, char** argv) {
         if (doFull) {
             runFullVerification(pgm, wave);
         }
+
+        // Regression checks: trailing 12-bit RYP7 sample, hostRateHz<=0 guard, DT2, egReverb, 26kHz->44.1kHz filter
+        CHECK(board.ryp7().decodedWave(0).size() == 1311, "RYP7 wave 00 must decode 1311 frames (got %zu)", board.ryp7().decodedWave(0).size());
+        {
+            YM3419Ryp7 ryp;
+            float zl = 1.0f, zr = 1.0f;
+            ryp.stepSample(0.0, zl, zr);
+            CHECK(std::isfinite(zl) && std::isfinite(zr) && zl == 0.0f && zr == 0.0f, "RYP7 hostRateHz=0 guard");
+        }
+        {
+            auto setup = [](YM3420Fm& fm, bool dt2, bool rev) {
+                fm.writeReg(0x20, 0x40);
+                fm.writeReg(0x40, 0x01); fm.writeReg(0x60, 0x7F); fm.writeReg(0x80, 0x3F);
+                fm.writeReg(0x48, 0x01); fm.writeReg(0x68, rev ? 0x80 : 0x00); fm.writeReg(0x88, 0x3F);
+                fm.writeReg(0xA8, dt2 ? 0x40 : 0x00); fm.writeReg(0xE8, 0x08);
+                fm.writeReg(0x28, (4027 >> 6) & 0x1F); fm.writeReg(0x30, 4027 & 0x3F);
+                fm.writeReg(0x38, (((4027 >> 11) & 3) << 5) | (4 << 2));
+                fm.writeReg(0x08, 0x18);
+            };
+            auto zcFreq = [](YM3420Fm& fm) {
+                std::vector<float> b(16000);
+                float r = 0;
+                for (auto& s : b) fm.stepSample(s, r);
+                std::vector<double> z;
+                for (size_t i = 2000; i < b.size(); ++i)
+                    if (b[i - 1] <= 0.0f && b[i] > 0.0f) z.push_back((i - 1) - b[i - 1] / (b[i] - b[i - 1]));
+                return z.size() >= 4 ? YM3420Fm::kSampleRateHz * (z.size() - 1) / (z.back() - z.front()) : 0.0;
+            };
+            YM3420Fm f0, fDt;
+            setup(f0, false, false); setup(fDt, true, false);
+            const double ct = 1200.0 * std::log2(zcFreq(fDt) / std::max(1.0, zcFreq(f0)));
+            CHECK(std::fabs(ct - 600.0) < 2.0, "YM3420 DT2 must shift +600 ct (got %.2f)", ct);
+
+            YM3420Fm fDry, fRev;
+            setup(fDry, false, false); setup(fRev, false, true);
+            float l = 0, r = 0;
+            for (int i = 0; i < 4000; ++i) { fDry.stepSample(l, r); fRev.stepSample(l, r); }
+            fDry.writeReg(0x08, 0x00); fRev.writeReg(0x08, 0x00);
+            for (int i = 0; i < 28645; ++i) { fDry.stepSample(l, r); fRev.stepSample(l, r); }
+            float pDry = 0.0f, pRev = 0.0f;
+            for (int i = 0; i < 2000; ++i) {
+                fDry.stepSample(l, r); pDry = std::max(pDry, std::fabs(l));
+                fRev.stepSample(l, r); pRev = std::max(pRev, std::fabs(l));
+            }
+            CHECK(pDry < 0.005f && pRev > pDry * 3.0f, "YM3420 egReverb tail (dry=%.5f rev=%.5f)", pDry, pRev);
+        }
     }
 
     std::printf("\n=== Summary: %d failure(s) ===\n", gFailures);

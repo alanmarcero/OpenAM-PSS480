@@ -52,16 +52,18 @@ public:
     uint64_t totalKeyOns() const { return totalKeyOns_; }
 
 private:
-    enum class EgState : uint8_t { Off = 0, Attack, Decay1, Decay2, Release };
+    enum class EgState : uint8_t { Off = 0, Attack, Decay1, Decay2, Release, ReverbTail };
 
     struct Operator {
         // Register fields
         uint8_t dt1 = 0;    // 4-bit signed (bit 3 = sign, bits 2:0 = mag 0..7)
         uint8_t mul = 1;    // 4-bit (0 -> 0.5x, 1..15 -> 1..15x)
         uint8_t tl  = 0x7F; // 7-bit total level (0..127, 0.75 dB/step)
+        bool    egReverb = false; // $60/$68 bit 7 (hardware EG pseudo-reverb tail)
         uint8_t ks  = 0;    // 2-bit key rate scaling (0..3)
         uint8_t ar  = 0;    // 6-bit attack rate (0..63)
         bool    ame = false;// AM enable
+        bool    dt2 = false;// $A0/$A8 bit 6 (+600 cents coarse detune)
         uint8_t d1r = 0;    // 6-bit decay 1 rate (0..63)
         uint8_t wave = 0;   // 2-bit SIN TBL (0=sine, 1=sq-sine, 2=half-sine, 3=sq-half-sine)
         uint8_t d2r = 0;    // 6-bit decay 2 rate (0..63)
@@ -106,6 +108,7 @@ private:
     uint8_t  lfoPmd_  = 0;
     uint8_t  lfoWave_ = 2;
     uint32_t lfoPhase_ = 0;
+    uint32_t lfoLfsr_ = 0x1FFFFu;
     int32_t  lfoPmVal_ = 0;   // signed -128..+127
     uint32_t lfoAmVal_ = 0;   // unsigned 0..255
 
@@ -122,7 +125,6 @@ private:
     // Yamaha authentic lookup tables
     static uint16_t sLogSinTable[256];
     static uint16_t sExpTable[256];
-    static bool sTablesReady;
     static void initTables();
 
     void stepTimers();

@@ -2,12 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace pss480 {
 
 uint16_t YM3420Fm::sLogSinTable[256] = {};
 uint16_t YM3420Fm::sExpTable[256] = {};
-bool YM3420Fm::sTablesReady = false;
 
 namespace {
 
@@ -78,18 +78,19 @@ constexpr uint8_t kAmsShift[4] = { 8, 2, 1, 0 };
 } // namespace
 
 void YM3420Fm::initTables() {
-    if (sTablesReady) return;
-    for (int i = 0; i < 256; ++i) {
-        // Quarter-wave log-sine: -log2(sin((i + 0.5) * pi / 512)) * 256
-        const double s = std::sin((static_cast<double>(i) + 0.5) * kPi / 512.0);
-        const double logVal = -std::log2(s) * 256.0;
-        sLogSinTable[i] = static_cast<uint16_t>(std::lround(logVal));
+    static std::once_flag once;
+    std::call_once(once, [] {
+        for (int i = 0; i < 256; ++i) {
+            // Quarter-wave log-sine: -log2(sin((i + 0.5) * pi / 512)) * 256
+            const double s = std::sin((static_cast<double>(i) + 0.5) * kPi / 512.0);
+            const double logVal = -std::log2(s) * 256.0;
+            sLogSinTable[i] = static_cast<uint16_t>(std::lround(logVal));
 
-        // Exponential table: round((2^(1 - (i + 1) / 256) - 1) * 2048) -> 11-bit mantissa with implicit leading 1 (2048..4095)
-        const double expVal = std::pow(2.0, -static_cast<double>(i) / 256.0) * 2048.0;
-        sExpTable[i] = static_cast<uint16_t>(std::lround(expVal));
-    }
-    sTablesReady = true;
+            // Exact Yamaha exponential table: round(2^(-(i + 1) / 256) * 2048) -> [1024..2042]
+            const double expVal = std::pow(2.0, -static_cast<double>(i + 1) / 256.0) * 2048.0;
+            sExpTable[i] = static_cast<uint16_t>(std::lround(expVal));
+        }
+    });
 }
 
 YM3420Fm::YM3420Fm() {
@@ -111,6 +112,7 @@ void YM3420Fm::reset() {
     lfoPmd_ = 0;
     lfoWave_ = 2;
     lfoPhase_ = 0;
+    lfoLfsr_ = 0x1FFFFu;
     lfoPmVal_ = 0;
     lfoAmVal_ = 0;
     sampleCount_ = 0;
@@ -291,15 +293,17 @@ void YM3420Fm::writeReg(uint8_t reg, uint8_t value) {
             op.dt1 = (value >> 4) & 0x0F;
             op.mul = value & 0x0F;
             break;
-        case 0x60: // TL (6:0)
+        case 0x60: // EG Reverb (7) | TL (6:0)
+            op.egReverb = (value & 0x80) != 0;
             op.tl = value & 0x7F;
             break;
         case 0x80: // KS (7:6) | AR (5:0)
             op.ks = (value >> 6) & 0x03;
             op.ar = value & 0x3F;
             break;
-        case 0xA0: // AME (7) | D1R (5:0)
+        case 0xA0: // AME (7) | DT2 (6) | D1R (5:0)
             op.ame = (value & 0x80) != 0;
+            op.dt2 = (value & 0x40) != 0;
             op.d1r = value & 0x3F;
             break;
         case 0xC0: // SIN TBL (7:6) | D2R (5:0)
@@ -338,9 +342,14 @@ void YM3420Fm::stepLfo() {
     const uint32_t mant = 16u + (lfoFreq_ & 0x0Fu);
     const uint32_t exp  = (lfoFreq_ >> 4) & 0x0Fu;
     const uint32_t inc  = (mant << std::min<uint32_t>(exp, 12u)) * 12u;
+    const uint8_t prevP8 = static_cast<uint8_t>(lfoPhase_ >> 16);
     lfoPhase_ = (lfoPhase_ + inc) & 0x00FFFFFFu;
 
     const uint8_t p8 = static_cast<uint8_t>(lfoPhase_ >> 16);
+    if (lfoWave_ == 3 && p8 != prevP8) {
+        const uint32_t bit = ((lfoLfsr_ >> 0) ^ (lfoLfsr_ >> 3)) & 1u;
+        lfoLfsr_ = (lfoLfsr_ >> 1) | (bit << 16);
+    }
     switch (lfoWave_) {
     case 0: // Sawtooth
         lfoPmVal_ = static_cast<int32_t>(p8) - 128;
@@ -349,6 +358,10 @@ void YM3420Fm::stepLfo() {
     case 1: // Square
         lfoPmVal_ = (p8 < 128) ? 127 : -128;
         lfoAmVal_ = (p8 < 128) ? 255 : 0;
+        break;
+    case 3: // Noise (17-bit LFSR)
+        lfoPmVal_ = static_cast<int32_t>((lfoLfsr_ & 0xFFu)) - 128;
+        lfoAmVal_ = lfoLfsr_ & 0xFFu;
         break;
     case 2: // Triangle (default on PSS-480: $1E = 0x02)
     default: {
@@ -440,6 +453,25 @@ void YM3420Fm::stepOpEnvelope(Operator& op, uint8_t keyCode) {
                 op.egState = EgState::Off;
             } else {
                 op.egLevel = next;
+                if (op.egReverb && op.egLevel >= 0x0C0u) {
+                    op.egState = EgState::ReverbTail;
+                }
+            }
+        }
+        break;
+    }
+    case EgState::ReverbTail: {
+        const uint8_t relRate = static_cast<uint8_t>((op.rr > 0) ? (op.rr * 4 + 2) : 20);
+        const uint8_t baseRr = std::min<uint8_t>(relRate, 20);
+        const uint8_t effRate = static_cast<uint8_t>(std::min<int>(63, baseRr + ksr));
+        const uint8_t step = egRateStep(effRate, egCounter_);
+        if (step > 0) {
+            uint16_t next = static_cast<uint16_t>(op.egLevel + step);
+            if (next >= 0x3FF) {
+                op.egLevel = 0x3FF;
+                op.egState = EgState::Off;
+            } else {
+                op.egLevel = next;
             }
         }
         break;
@@ -488,11 +520,12 @@ uint32_t YM3420Fm::calcPhaseInc(const Voice& v, const Operator& op) const {
         if (inc < 1) inc = 1;
     }
 
-    // Frequency multiplier MUL (0 -> x0.5, 1..15 -> x1..x15)
-    if (op.mul == 0) {
-        return static_cast<uint32_t>(inc >> 1);
+    // Frequency multiplier MUL (0 -> x0.5, 1..15 -> x1..x15) + DT2 (+600 cents = sqrt(2))
+    uint32_t outInc = (op.mul == 0) ? static_cast<uint32_t>(inc >> 1) : (static_cast<uint32_t>(inc) * op.mul);
+    if (op.dt2) {
+        outInc = static_cast<uint32_t>((static_cast<uint64_t>(outInc) * 92682u + 32768u) >> 16);
     }
-    return static_cast<uint32_t>(inc) * op.mul;
+    return outInc;
 }
 
 int16_t YM3420Fm::evalOperator(const Operator& op, uint32_t phase10, uint16_t amsAtten) const {
