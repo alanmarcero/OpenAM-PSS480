@@ -28,6 +28,7 @@ public:
     // JUCE AudioProcessor interface
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -221,6 +222,9 @@ private:
     float lastCpuPct_ = 0.0f;
 
     std::array<std::atomic<bool>, 49> uiActiveKeys_{};
+    std::array<uint64_t, 16> activeNotesChLo_{};
+    std::array<uint64_t, 16> activeNotesChHi_{};
+    void releaseTrackedNotesLocked(int channelFilter);
     suite::LastSessionState lastSession_{ *this, "OpenAM-PSS480" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenPSS480AudioProcessor)

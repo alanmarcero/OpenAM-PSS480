@@ -377,6 +377,44 @@ void OpenPSS480AudioProcessor::prepareToPlay(double sampleRate, int /*samplesPer
 
 void OpenPSS480AudioProcessor::releaseResources() {}
 
+void OpenPSS480AudioProcessor::releaseTrackedNotesLocked(int channelFilter) {
+    const int chStart = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 0;
+    const int chEnd   = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 15;
+    for (int ch = chStart; ch <= chEnd; ++ch) {
+        const auto idx = static_cast<size_t>(ch);
+        const uint64_t lo = activeNotesChLo_[idx];
+        const uint64_t hi = activeNotesChHi_[idx];
+        activeNotesChLo_[idx] = 0;
+        activeNotesChHi_[idx] = 0;
+        if (channelFilter < 0 && lo == 0 && hi == 0 && ch != 0) continue;
+        const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
+        board_.sendMidiBytes(susOff, 3);
+        for (int n = 0; n < 64; ++n) {
+            if ((lo >> n) & 1ULL) {
+                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n), 0u };
+                board_.sendMidiBytes(off, 3);
+            }
+            if ((hi >> n) & 1ULL) {
+                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n + 64), 0u };
+                board_.sendMidiBytes(off, 3);
+            }
+        }
+    }
+}
+
+void OpenPSS480AudioProcessor::reset() {
+    std::lock_guard<std::mutex> lock(boardMutex_);
+    board_.releaseAllKeys();
+    for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
+    releaseTrackedNotesLocked(-1);
+    const uint8_t cc123[3] = { 0xB0, 0x7B, 0x00 };
+    const uint8_t cc120[3] = { 0xB0, 0x78, 0x00 };
+    board_.sendMidiBytes(cc123, 3);
+    board_.sendMidiBytes(cc120, 3);
+    midiOutFramer_.reset();
+    safetyLimiter_.reset();
+}
+
 bool OpenPSS480AudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto mainOut = layouts.getMainOutputChannelSet();
     if (mainOut != juce::AudioChannelSet::stereo() && mainOut != juce::AudioChannelSet::mono())
@@ -600,6 +638,7 @@ void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
             case PendingCmd::Type::Panic: {
                 board_.releaseAllKeys();
                 for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
+                releaseTrackedNotesLocked(-1);
                 const uint8_t cc123[3] = { 0xB0, 0x7B, 0x00 };
                 const uint8_t cc120[3] = { 0xB0, 0x78, 0x00 };
                 board_.sendMidiBytes(cc123, 3);
@@ -733,7 +772,13 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             const int cc = msg.getControllerNumber();
             const int val = msg.getControllerValue();
             if (cc == 120 || cc == 123) {
-                for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
+                releaseTrackedNotesLocked(static_cast<int>(raw[0] & 0x0Fu));
+                uint64_t anyLo = 0, anyHi = 0;
+                for (size_t c = 0; c < 16; ++c) { anyLo |= activeNotesChLo_[c]; anyHi |= activeNotesChHi_[c]; }
+                for (int k = 36; k <= 84; ++k) {
+                    const uint64_t m = (k < 64) ? anyLo : anyHi;
+                    uiActiveKeys_[k - 36].store(((m >> (k & 63)) & 1ULL) != 0, std::memory_order_relaxed);
+                }
                 board_.sendMidiBytes(raw, static_cast<size_t>(sz));
                 if (cc == 120) safetyLimiter_.reset();
                 return;
@@ -779,6 +824,15 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             const uint8_t vel = static_cast<uint8_t>(suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve));
             uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), vel };
+            const size_t ch = raw[0] & 0x0Fu;
+            const int n7 = note & 0x7F;
+            if (vel > 0) {
+                if (n7 < 64) activeNotesChLo_[ch] |= (1ULL << n7);
+                else         activeNotesChHi_[ch] |= (1ULL << (n7 - 64));
+            } else {
+                if (n7 < 64) activeNotesChLo_[ch] &= ~(1ULL << n7);
+                else         activeNotesChHi_[ch] &= ~(1ULL << (n7 - 64));
+            }
             board_.sendMidiBytes(shaped, 3);
             if (note >= 36 && note <= 84) uiActiveKeys_[note - 36].store(vel > 0, std::memory_order_relaxed);
             return;
@@ -787,6 +841,10 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), raw[2] };
+            const size_t ch = raw[0] & 0x0Fu;
+            const int n7 = note & 0x7F;
+            if (n7 < 64) activeNotesChLo_[ch] &= ~(1ULL << n7);
+            else         activeNotesChHi_[ch] &= ~(1ULL << (n7 - 64));
             board_.sendMidiBytes(shaped, 3);
             if (note >= 36 && note <= 84) uiActiveKeys_[note - 36].store(false, std::memory_order_relaxed);
             return;
