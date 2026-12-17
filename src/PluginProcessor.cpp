@@ -366,13 +366,19 @@ suite::HardwareRomInfo OpenPSS480AudioProcessor::buildHardwareRomInfo() const {
 }
 
 void OpenPSS480AudioProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/) {
-    std::lock_guard<std::mutex> lock(boardMutex_);
-    currentSampleRate_ = (sampleRate > 1000.0) ? sampleRate : 48000.0;
-    safetyLimiter_.prepare(currentSampleRate_);
-    midiOutFramer_.reset();
-    midiClockPhase_ = 0.0;
-    hostWasPlaying_ = false;
-    setLatencySamples(safetyLimiter_.latencySamples());
+    int latency = 0;
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        currentSampleRate_ = (sampleRate > 1000.0) ? sampleRate : 48000.0;
+        safetyLimiter_.prepare(currentSampleRate_);
+        const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+        safetyLimiter_.setMode(mode);
+        latency = suite::SafetyLimiter::latencyForMode(mode);
+        midiOutFramer_.reset();
+        midiClockPhase_ = 0.0;
+        hostWasPlaying_ = false;
+    }
+    setLatencySamples(latency);
 }
 
 void OpenPSS480AudioProcessor::releaseResources() {}
@@ -876,7 +882,7 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     // Master Volume + Safety Limiter on Main stereo output
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    safetyLimiter_.setMode(suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode));
     safetyLimiter_.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter_.process(outL, outR ? outR : outL, numSamples);
 
@@ -1027,6 +1033,8 @@ void OpenPSS480AudioProcessor::setStateInformation(const void* data, int sizeInB
 
                     const juce::String sramB64 = root.getProperty("sramB64").toString();
                     const juce::String liveB64 = root.getProperty("liveEditB64").toString();
+                    bool extRestored = false;
+                    int restoredLat = 0;
                     {
                         std::lock_guard<std::mutex> lock(boardMutex_);
                         if (sramB64.isNotEmpty()) {
@@ -1058,6 +1066,12 @@ void OpenPSS480AudioProcessor::setStateInformation(const void* data, int sizeInB
                                 }
                                 extSettings_ = restored;
                                 rtSettings_.publish(extSettings_.rt);
+                                const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+                                safetyLimiter_.setMode(mode);
+                                safetyLimiter_.setCeilingDb(extSettings_.rt.limiterCeilingDb);
+                                safetyLimiter_.setMasterVolumeDb(extSettings_.rt.masterVolumeDb);
+                                restoredLat = suite::SafetyLimiter::latencyForMode(mode);
+                                extRestored = true;
                             }
                         }
                         if (root.hasProperty("editorWidth"))
@@ -1066,6 +1080,8 @@ void OpenPSS480AudioProcessor::setStateInformation(const void* data, int sizeInB
                             savedEditorH_.store(int(root.getProperty("editorHeight")), std::memory_order_relaxed);
                         publishTelemetryLocked();
                     }
+                    if (extRestored)
+                        setLatencySamples(restoredLat);
 
                     lastSavedBlock_ = capturePatchStateBlock();
                     restoredOk = true;
@@ -1085,10 +1101,11 @@ OpenPSS480AudioProcessor::Telemetry OpenPSS480AudioProcessor::getTelemetry() con
 void OpenPSS480AudioProcessor::applyExtendedSettings(const suite::ExtendedSettings& next) {
     extSettings_ = next;
     rtSettings_.publish(extSettings_.rt);
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(extSettings_.rt.limiterMode));
+    const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+    safetyLimiter_.setMode(mode);
     safetyLimiter_.setCeilingDb(extSettings_.rt.limiterCeilingDb);
     safetyLimiter_.setMasterVolumeDb(extSettings_.rt.masterVolumeDb);
-    setLatencySamples(safetyLimiter_.latencySamples());
+    setLatencySamples(suite::SafetyLimiter::latencyForMode(mode));
     lastSession_.markDirty();
 }
 
