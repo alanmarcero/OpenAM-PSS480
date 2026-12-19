@@ -729,6 +729,43 @@ int runUiAndWheelSelfTests() {
                             pkOff[0], pkOff[1], pkOff[2], pkLa[0], pkLa[1], pkLa[2]);
                 return 1;
             }
+
+            // A held note must go silent once its note-off reaches the processor in a block it skips.
+            auto tailAfterRelease = [&](const char* name, auto&& sendNoteOff) {
+                OpenPSS480AudioProcessor p;
+                juce::String msg;
+                p.loadRomFile(tmpPgm, msg);
+                p.loadRomFile(tmpWave, msg);
+                p.prepareToPlay(48000.0, 512);
+                juce::AudioBuffer<float> block(2, 512);
+                juce::MidiBuffer noteOn;
+                noteOn.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+                p.processBlock(block, noteOn);
+                for (int i = 0; i < 4; ++i) {
+                    juce::MidiBuffer none;
+                    p.processBlock(block, none);
+                }
+                const float held = block.getMagnitude(0, 512);
+                juce::MidiBuffer noteOff;
+                noteOff.addEvent(juce::MidiMessage::noteOff(1, 60), 100);
+                sendNoteOff(p, block, noteOff);
+                for (int i = 0; i < 20; ++i) {
+                    juce::MidiBuffer none;
+                    p.processBlock(block, none);
+                }
+                const float tail = block.getMagnitude(0, 512);
+                std::printf("  %s: held=%.4f tail=%.6f\n", name, held, tail);
+                return held > 0.05f && tail < 1e-4f;
+            };
+            const bool lockMissOk = tailAfterRelease("note-off in a lock-miss block",
+                [](OpenPSS480AudioProcessor& p, juce::AudioBuffer<float>& block, juce::MidiBuffer& midi) {
+                    auto heldLock = p.lockBoardForTest();
+                    p.processBlock(block, midi);
+                });
+            if (!lockMissOk) {
+                std::printf("UI TEST FAIL: note-off in a lock-miss block left the note stuck\n");
+                return 1;
+            }
         }
     }
 

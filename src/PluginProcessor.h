@@ -144,6 +144,9 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // Test-only seam: hold the board lock so processBlock's try_to_lock misses.
+    std::unique_lock<std::mutex> lockBoardForTest() { return std::unique_lock<std::mutex>(boardMutex_); }
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -233,6 +236,7 @@ private:
     AuxDelayLine drAuxDelay_;
     bool auxDelayWasLookahead_ = false;
     PssMidiOutput<8192> midiOut_;
+    juce::MidiBuffer deferredMidi_;
     suite::PatchBankManager patchManager_{ "OpenAM-PSS480" };
     juce::File userBanksRoot_;
     juce::MemoryBlock lastSavedBlock_;
