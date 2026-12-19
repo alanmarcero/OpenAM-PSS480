@@ -31,6 +31,7 @@ public:
     void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -237,6 +238,7 @@ private:
     bool auxDelayWasLookahead_ = false;
     PssMidiOutput<8192> midiOut_;
     juce::MidiBuffer deferredMidi_;
+    bool notesReleasedForBypass_ = false;
     suite::PatchBankManager patchManager_{ "OpenAM-PSS480" };
     juce::File userBanksRoot_;
     juce::MemoryBlock lastSavedBlock_;
@@ -266,6 +268,7 @@ private:
     std::array<uint64_t, 16> activeNotesChLo_{};
     std::array<uint64_t, 16> activeNotesChHi_{};
     void releaseTrackedNotesLocked(int channelFilter);
+    void releaseAllNotesLocked();
     suite::LastSessionState lastSession_{ *this, "OpenAM-PSS480" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenPSS480AudioProcessor)

@@ -766,6 +766,14 @@ int runUiAndWheelSelfTests() {
                 std::printf("UI TEST FAIL: note-off in a lock-miss block left the note stuck\n");
                 return 1;
             }
+            const bool bypassOk = tailAfterRelease("note-off while bypassed",
+                [](OpenPSS480AudioProcessor& p, juce::AudioBuffer<float>& block, juce::MidiBuffer& midi) {
+                    p.processBlockBypassed(block, midi);
+                });
+            if (!bypassOk) {
+                std::printf("UI TEST FAIL: note-off sent while bypassed left the note stuck\n");
+                return 1;
+            }
         }
     }
 
