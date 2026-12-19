@@ -600,9 +600,14 @@ int runUiAndWheelSelfTests() {
             pgm[pc++] = 0x10; pgm[pc++] = 0xFB;                   // BPL loopAddr
             pgm[pc++] = 0xAD; pgm[pc++] = 0x20; pgm[pc++] = 0x03; // LDA $0320
             pgm[pc++] = 0xC9; pgm[pc++] = 0x90;                   // CMP #$90
-            pgm[pc++] = 0xD0; pgm[pc++] = 0x0A;                   // BNE +10 (to CMP #$80)
+            pgm[pc++] = 0xD0;
+            const size_t skipNoteOn = pc++;
             emitSta(0x0208, 0x18);                                // 5 bytes
             emitSta(0x1000, 0x00);                                // 5 bytes
+            // Return the played C and a local G, including running-status releases.
+            for (int byte : {0x90, 60, 90, 67, 90, 60, 0, 67, 0})
+                emitSta(0x0328, static_cast<uint8_t>(byte));
+            pgm[skipNoteOn] = static_cast<uint8_t>(pc - skipNoteOn - 1);
             pgm[pc++] = 0xC9; pgm[pc++] = 0x80;                   // CMP #$80
             pgm[pc++] = 0xD0; pgm[pc++] = 0x05;                   // BNE +5 (to JMP loopAddr)
             emitSta(0x0208, 0x00);                                // 5 bytes
@@ -656,6 +661,18 @@ int runUiAndWheelSelfTests() {
                             }
                         }
                     }
+                }
+                // A late note can reach the UART in the next block, even with Turbo MIDI.
+                juce::AudioBuffer<float> large(6, 8192);
+                juce::MidiBuffer notes;
+                notes.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 8191);
+                p.processBlock(large, notes);
+                juce::MidiBuffer reply;
+                p.processBlock(multi, reply);
+                notes.addEvents(reply, 0, -1, 8192);
+                if (notes.getNumEvents() != 2 || (*notes.begin()).getMessage().getNoteNumber() != 67) {
+                    std::printf("UI TEST FAIL: MIDI OUT should contain only the local G and its release\n");
+                    return false;
                 }
                 // Verify reset() clears the 64-sample Lookahead delay ring so a buffered drum impulse does not leak
                 if (expectedLat == 64) {
