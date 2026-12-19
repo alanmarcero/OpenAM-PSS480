@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PssMidiOutput.h"
 #include "hw/PSS480Board.h"
 #include "suite/AbSlots.h"
 #include "suite/ExtendedSettings.h"
@@ -7,7 +8,6 @@
 #include "suite/LastSessionState.h"
 #include "suite/LockFreeQueue.h"
 #include "suite/MidiCcMapping.h"
-#include "suite/MidiOutFramer.h"
 #include "suite/ParameterUndo.h"
 #include "suite/PatchBankManager.h"
 #include "suite/SafetyLimiter.h"
@@ -232,7 +232,7 @@ private:
     AuxDelayLine fmAuxDelay_;
     AuxDelayLine drAuxDelay_;
     bool auxDelayWasLookahead_ = false;
-    suite::MidiOutFramer<> midiOutFramer_;
+    PssMidiOutput<8192> midiOut_;
     suite::PatchBankManager patchManager_{ "OpenAM-PSS480" };
     juce::File userBanksRoot_;
     juce::MemoryBlock lastSavedBlock_;

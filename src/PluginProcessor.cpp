@@ -113,6 +113,7 @@ void OpenPSS480AudioProcessor::timerCallback() {
 
 void OpenPSS480AudioProcessor::warmBootLocked(bool preserveSram) {
     board_.reset(preserveSram);
+    midiOut_.reset();
     if (!board_.hasProgramRom()) return;
     const int bootSamples = static_cast<int>(pss480::YM3420Fm::kSampleRateHz * 0.75);
     for (int i = 0; i < bootSamples; ++i) {
@@ -375,7 +376,7 @@ void OpenPSS480AudioProcessor::prepareToPlay(double sampleRate, int /*samplesPer
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
         safetyLimiter_.setMode(mode);
         latency = suite::SafetyLimiter::latencyForMode(mode);
-        midiOutFramer_.reset();
+        midiOut_.reset();
         midiClockPhase_ = 0.0;
         hostWasPlaying_ = false;
     }
@@ -418,7 +419,7 @@ void OpenPSS480AudioProcessor::reset() {
     const uint8_t cc120[3] = { 0xB0, 0x78, 0x00 };
     board_.sendMidiBytes(cc123, 3);
     board_.sendMidiBytes(cc120, 3);
-    midiOutFramer_.reset();
+    midiOut_.reset();
     safetyLimiter_.reset();
     resetAuxDelaysLocked();
 }
@@ -717,10 +718,8 @@ void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
 
 void OpenPSS480AudioProcessor::drainMidiTxLocked(juce::MidiBuffer& midiMessages, int samplePos) {
     uint8_t b = 0;
-    while (board_.popMidiTxByte(b)) {
-        if (b == 0xFE) continue; // skip Active Sensing spam to keep DAW MIDI clean
-        midiOutFramer_.pushByteToMidiBuffer(b, samplePos, midiMessages);
-    }
+    while (board_.popMidiTxByte(b))
+        midiOut_.pushByte(b, samplePos, midiMessages);
 }
 
 void OpenPSS480AudioProcessor::emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing) {
@@ -747,10 +746,16 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const auto t0 = std::chrono::steady_clock::now();
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
-    if (numSamples <= 0 || buffer.getNumChannels() <= 0) return;
+    if (numSamples <= 0 || buffer.getNumChannels() <= 0) {
+        midiMessages.clear();
+        return;
+    }
 
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
-    if (!lock.owns_lock()) return;
+    if (!lock.owns_lock()) {
+        midiMessages.clear();
+        return;
+    }
 
     const auto rt = rtSettings_.read();
     board_.setTurboMidi(rt.turboMidi);
@@ -795,7 +800,7 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         drR = buffer.getWritePointer(chOff + 1);
     }
 
-    auto handleMidiMsg = [&](const juce::MidiMessage& msg) {
+    auto handleMidiMsg = [&](const juce::MidiMessage& msg, int sampleOffset) {
         const int sz = msg.getRawDataSize();
         const uint8_t* raw = msg.getRawData();
         if (sz <= 0 || raw == nullptr) return;
@@ -873,6 +878,7 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 if (n7 < 64) activeNotesChLo_[ch] &= ~(1ULL << n7);
                 else         activeNotesChHi_[ch] &= ~(1ULL << (n7 - 64));
             }
+            midiOut_.hostNoteOn(shaped, sampleOffset, currentSampleRate_);
             board_.sendMidiBytes(shaped, 3);
             if (note >= 36 && note <= 84) uiActiveKeys_[note - 36].store(vel > 0, std::memory_order_relaxed);
             return;
@@ -904,7 +910,7 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                                     len, currentSampleRate_);
             cursor = evPos;
         }
-        handleMidiMsg(metadata.getMessage());
+        handleMidiMsg(metadata.getMessage(), evPos);
     }
     if (cursor < numSamples) {
         const int len = numSamples - cursor;
@@ -937,7 +943,8 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     peakMeterR_.store(std::max(pkR, peakMeterR_.load(std::memory_order_relaxed) * 0.88f), std::memory_order_relaxed);
 
     midiMessages.clear();
-    drainMidiTxLocked(midiMessages, numSamples > 0 ? numSamples - 1 : 0);
+    drainMidiTxLocked(midiMessages, numSamples - 1);
+    midiOut_.endBlock(numSamples);
 
     const auto t1 = std::chrono::steady_clock::now();
     const double blockUs = (static_cast<double>(numSamples) / currentSampleRate_) * 1e6;
