@@ -410,8 +410,7 @@ void OpenPSS480AudioProcessor::releaseTrackedNotesLocked(int channelFilter) {
     }
 }
 
-void OpenPSS480AudioProcessor::reset() {
-    std::lock_guard<std::mutex> lock(boardMutex_);
+void OpenPSS480AudioProcessor::releaseAllNotesLocked() {
     board_.releaseAllKeys();
     for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
     releaseTrackedNotesLocked(-1);
@@ -419,9 +418,26 @@ void OpenPSS480AudioProcessor::reset() {
     const uint8_t cc120[3] = { 0xB0, 0x78, 0x00 };
     board_.sendMidiBytes(cc123, 3);
     board_.sendMidiBytes(cc120, 3);
-    midiOut_.reset();
     safetyLimiter_.reset();
     resetAuxDelaysLocked();
+}
+
+void OpenPSS480AudioProcessor::reset() {
+    std::lock_guard<std::mutex> lock(boardMutex_);
+    releaseAllNotesLocked();
+    midiOut_.reset();
+}
+
+// JUCE ignores MIDI while the host bypasses the plugin, so release every note
+// once at the start of a bypass. The firmware plays the note-offs on resume.
+void OpenPSS480AudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    buffer.clear();
+    if (notesReleasedForBypass_) return;
+    std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    if (!lock.owns_lock()) return;
+    deferredMidi_.clear();
+    releaseAllNotesLocked();
+    notesReleasedForBypass_ = true;
 }
 
 void OpenPSS480AudioProcessor::resetAuxDelaysLocked() noexcept {
@@ -672,18 +688,9 @@ void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
                 safetyLimiter_.reset();
                 resetAuxDelaysLocked();
                 break;
-            case PendingCmd::Type::Panic: {
-                board_.releaseAllKeys();
-                for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
-                releaseTrackedNotesLocked(-1);
-                const uint8_t cc123[3] = { 0xB0, 0x7B, 0x00 };
-                const uint8_t cc120[3] = { 0xB0, 0x78, 0x00 };
-                board_.sendMidiBytes(cc123, 3);
-                board_.sendMidiBytes(cc120, 3);
-                safetyLimiter_.reset();
-                resetAuxDelaysLocked();
+            case PendingCmd::Type::Panic:
+                releaseAllNotesLocked();
                 break;
-            }
         }
     };
 
@@ -764,6 +771,7 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         midiMessages.swapWith(deferredMidi_);
         deferredMidi_.clear();
     }
+    notesReleasedForBypass_ = false;
 
     const auto rt = rtSettings_.read();
     board_.setTurboMidi(rt.turboMidi);
