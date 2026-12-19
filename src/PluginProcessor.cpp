@@ -371,6 +371,7 @@ void OpenPSS480AudioProcessor::prepareToPlay(double sampleRate, int /*samplesPer
         std::lock_guard<std::mutex> lock(boardMutex_);
         currentSampleRate_ = (sampleRate > 1000.0) ? sampleRate : 48000.0;
         safetyLimiter_.prepare(currentSampleRate_);
+        resetAuxDelaysLocked();
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
         safetyLimiter_.setMode(mode);
         latency = suite::SafetyLimiter::latencyForMode(mode);
@@ -419,6 +420,34 @@ void OpenPSS480AudioProcessor::reset() {
     board_.sendMidiBytes(cc120, 3);
     midiOutFramer_.reset();
     safetyLimiter_.reset();
+    resetAuxDelaysLocked();
+}
+
+void OpenPSS480AudioProcessor::resetAuxDelaysLocked() noexcept {
+    fmAuxDelay_.reset();
+    drAuxDelay_.reset();
+    auxDelayWasLookahead_ = false;
+}
+
+void OpenPSS480AudioProcessor::alignAuxDelaysLocked(suite::SafetyLimiter::Mode mode,
+                                                    float* fmL, float* fmR,
+                                                    float* drL, float* drR,
+                                                    int numSamples) noexcept {
+    if (mode != suite::SafetyLimiter::Mode::Lookahead) {
+        auxDelayWasLookahead_ = false;
+        fmAuxDelay_.clearIfDirty();
+        drAuxDelay_.clearIfDirty();
+        return;
+    }
+    if (!auxDelayWasLookahead_) {
+        fmAuxDelay_.reset();
+        drAuxDelay_.reset();
+        auxDelayWasLookahead_ = true;
+    }
+    if (fmL && fmR) fmAuxDelay_.process(fmL, fmR, numSamples);
+    else            fmAuxDelay_.clearIfDirty();
+    if (drL && drR) drAuxDelay_.process(drL, drR, numSamples);
+    else            drAuxDelay_.clearIfDirty();
 }
 
 bool OpenPSS480AudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -640,6 +669,7 @@ void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
                 pitchWheelNorm_.store(0.0f, std::memory_order_relaxed);
                 modWheelNorm_.store(0.0f, std::memory_order_relaxed);
                 safetyLimiter_.reset();
+                resetAuxDelaysLocked();
                 break;
             case PendingCmd::Type::Panic: {
                 board_.releaseAllKeys();
@@ -650,6 +680,7 @@ void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
                 board_.sendMidiBytes(cc123, 3);
                 board_.sendMidiBytes(cc120, 3);
                 safetyLimiter_.reset();
+                resetAuxDelaysLocked();
                 break;
             }
         }
@@ -786,7 +817,10 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     uiActiveKeys_[k - 36].store(((m >> (k & 63)) & 1ULL) != 0, std::memory_order_relaxed);
                 }
                 board_.sendMidiBytes(raw, static_cast<size_t>(sz));
-                if (cc == 120) safetyLimiter_.reset();
+                if (cc == 120) {
+                    safetyLimiter_.reset();
+                    resetAuxDelaysLocked();
+                }
                 return;
             }
             if (cc == 121) {
@@ -880,11 +914,13 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                                 len, currentSampleRate_);
     }
 
-    // Master Volume + Safety Limiter on Main stereo output
+    // Master Volume + Safety Limiter on Main stereo output; align aux stems to PDC lookahead delay
+    const auto activeLimiterMode = suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode);
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
-    safetyLimiter_.setMode(suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode));
+    safetyLimiter_.setMode(activeLimiterMode);
     safetyLimiter_.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter_.process(outL, outR ? outR : outL, numSamples);
+    alignAuxDelaysLocked(activeLimiterMode, fmL, fmR, drL, drR, numSamples);
 
     auto& bridge = suite::StandaloneAudioBridge::instance();
     bridge.mixMetronomeIfEnabled(outL, outR ? outR : outL, numSamples, currentSampleRate_);

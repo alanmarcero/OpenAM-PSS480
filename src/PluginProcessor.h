@@ -194,7 +194,44 @@ private:
     suite::ExtendedSettings extSettings_;
     mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
     suite::MtsEspClient mtsEsp_;
+    struct AuxDelayLine {
+        std::array<float, suite::SafetyLimiter::kRingSize> ringL{};
+        std::array<float, suite::SafetyLimiter::kRingSize> ringR{};
+        int pos = 0;
+        bool dirty = false;
+
+        void reset() noexcept {
+            ringL.fill(0.0f);
+            ringR.fill(0.0f);
+            pos = 0;
+            dirty = false;
+        }
+        void clearIfDirty() noexcept {
+            if (dirty) reset();
+        }
+        void process(float* left, float* right, int numSamples) noexcept {
+            dirty = true;
+            for (int i = 0; i < numSamples; ++i) {
+                ringL[static_cast<size_t>(pos)] = left[i];
+                ringR[static_cast<size_t>(pos)] = right[i];
+                const int readPos = (pos - suite::SafetyLimiter::kLookaheadSamples) & suite::SafetyLimiter::kRingMask;
+                left[i] = ringL[static_cast<size_t>(readPos)];
+                right[i] = ringR[static_cast<size_t>(readPos)];
+                pos = (pos + 1) & suite::SafetyLimiter::kRingMask;
+            }
+        }
+    };
+
+    void resetAuxDelaysLocked() noexcept;
+    void alignAuxDelaysLocked(suite::SafetyLimiter::Mode mode,
+                              float* fmL, float* fmR,
+                              float* drL, float* drR,
+                              int numSamples) noexcept;
+
     suite::SafetyLimiter safetyLimiter_;
+    AuxDelayLine fmAuxDelay_;
+    AuxDelayLine drAuxDelay_;
+    bool auxDelayWasLookahead_ = false;
     suite::MidiOutFramer<> midiOutFramer_;
     suite::PatchBankManager patchManager_{ "OpenAM-PSS480" };
     juce::File userBanksRoot_;

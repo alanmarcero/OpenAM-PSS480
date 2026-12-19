@@ -196,16 +196,31 @@ private:
     float  histDrR_[4] = {};
 
     // Post-DAC analog stage (DC blocker + 4th-order Butterworth reconstruction LPF + Stereo Symphonic BBD chorus)
-    struct Biquad {
+    struct BiquadCoeffs {
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+    };
+    struct BiquadState {
         float z1L = 0.0f, z2L = 0.0f, z1R = 0.0f, z2R = 0.0f;
         void reset() { z1L = z2L = z1R = z2R = 0.0f; }
     };
-    float dcPrevInL_ = 0.0f, dcPrevOutL_ = 0.0f;
-    float dcPrevInR_ = 0.0f, dcPrevOutR_ = 0.0f;
+    struct PostDacState {
+        float dcPrevInL = 0.0f, dcPrevOutL = 0.0f;
+        float dcPrevInR = 0.0f, dcPrevOutR = 0.0f;
+        BiquadState recon1{};
+        BiquadState recon2{};
+        void reset() {
+            dcPrevInL = dcPrevOutL = dcPrevInR = dcPrevOutR = 0.0f;
+            recon1.reset();
+            recon2.reset();
+        }
+        void flushDenormals();
+    };
     double reconHostRate_ = 0.0;
-    Biquad recon1_{};
-    Biquad recon2_{};
+    BiquadCoeffs recon1Coeffs_{};
+    BiquadCoeffs recon2Coeffs_{};
+    PostDacState mainFilter_{};
+    PostDacState fmFilter_{};
+    PostDacState drFilter_{};
     static constexpr int kChorusBufSize = 2048;
     std::array<float, kChorusBufSize> chorusBuf_{};
     int   chorusWritePos_ = 0;
@@ -230,6 +245,7 @@ private:
     uint8_t readMatrixPort() const;
     void pushNativeSample(float& outL, float& outR);
     void updateReconFilter(double hostSampleRate);
+    void applyPostDacBus(PostDacState& state, float inL, float inR, float& outL, float& outR) const;
 };
 
 } // namespace pss480
