@@ -570,6 +570,149 @@ int runUiAndWheelSelfTests() {
         ed2->setSettingsOverlayVisible(false);
         ed2->setFmEditorOverlayVisible(true);
         ed2->setFmEditorOverlayVisible(false);
+        // 6g. Regression (PSS480-002): 64-sample PDC latency alignment across Main, FM, and Drum buses in Lookahead mode
+        {
+            const auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            const auto tmpPgm = tmpDir.getChildFile("pss480_pdc_test_pgm.bin");
+            const auto tmpWave = tmpDir.getChildFile("pss480_pdc_test_wave.bin");
+            struct TempCleanup {
+                juce::File a, b;
+                ~TempCleanup() { a.deleteFile(); b.deleteFile(); }
+            } cleanup{ tmpPgm, tmpWave };
+
+            std::vector<uint8_t> pgm(pss480::PSS480Board::kPgmRomSize, 0xEA);
+            size_t pc = 0;
+            auto emitSta = [&](uint16_t addr, uint8_t val) {
+                pgm[pc++] = 0xA9; pgm[pc++] = val;
+                pgm[pc++] = 0x8D; pgm[pc++] = static_cast<uint8_t>(addr & 0xFF); pgm[pc++] = static_cast<uint8_t>(addr >> 8);
+            };
+            // Init FM voice 0 (instant AR=63 wave 0 carrier) & RYP7 wave 0 latch
+            emitSta(0x0220, 0x40);
+            emitSta(0x0240, 0x01); emitSta(0x0260, 0x7F); emitSta(0x0280, 0x3F);
+            emitSta(0x0248, 0x01); emitSta(0x0268, 0x00); emitSta(0x0288, 0x3F);
+            emitSta(0x02A8, 0x00); emitSta(0x02C8, 0x00); emitSta(0x02E8, 0x0F);
+            emitSta(0x0228, (4027 >> 6) & 0x1F); emitSta(0x0230, 4027 & 0x3F);
+            emitSta(0x0238, (((4027 >> 11) & 3) << 5) | (4 << 2));
+            emitSta(0x1001, 0x60); emitSta(0x1002, 0x00);
+            // Poll UART RX ($0321 bit 7): on 0x90 trigger both FM voice 0 and RYP7 ch 0; on 0x80 release FM
+            const uint16_t loopAddr = static_cast<uint16_t>(0x8000 + pc);
+            pgm[pc++] = 0xAD; pgm[pc++] = 0x21; pgm[pc++] = 0x03; // LDA $0321
+            pgm[pc++] = 0x10; pgm[pc++] = 0xFB;                   // BPL loopAddr
+            pgm[pc++] = 0xAD; pgm[pc++] = 0x20; pgm[pc++] = 0x03; // LDA $0320
+            pgm[pc++] = 0xC9; pgm[pc++] = 0x90;                   // CMP #$90
+            pgm[pc++] = 0xD0; pgm[pc++] = 0x0A;                   // BNE +10 (to CMP #$80)
+            emitSta(0x0208, 0x18);                                // 5 bytes
+            emitSta(0x1000, 0x00);                                // 5 bytes
+            pgm[pc++] = 0xC9; pgm[pc++] = 0x80;                   // CMP #$80
+            pgm[pc++] = 0xD0; pgm[pc++] = 0x05;                   // BNE +5 (to JMP loopAddr)
+            emitSta(0x0208, 0x00);                                // 5 bytes
+            pgm[pc++] = 0x4C; pgm[pc++] = static_cast<uint8_t>(loopAddr & 0xFF); pgm[pc++] = static_cast<uint8_t>(loopAddr >> 8);
+            pgm[0x7FFC] = 0x00; pgm[0x7FFD] = 0x80;
+
+            std::vector<uint8_t> wave(pss480::PSS480Board::kWaveRomSize, 0x00);
+            wave[0] = 0x21; wave[1] = 0x00;
+            wave[2] = 0x00; wave[3] = 0x02;
+            for (int k = 0; k < 4; ++k) wave[0x0101 + k] = 127; // sharp impulse at sample 0
+
+            tmpPgm.replaceWithData(pgm.data(), pgm.size());
+            tmpWave.replaceWithData(wave.data(), wave.size());
+
+            auto measurePeaks = [&](int limiterMode, float masterDb, std::array<int, 3>& outIdx, std::array<float, 3>& outPk) {
+                OpenPSS480AudioProcessor p;
+                p.enableAllBuses();
+                juce::String msg;
+                if (!p.loadRomFile(tmpPgm, msg) || !p.loadRomFile(tmpWave, msg)) {
+                    std::printf("UI TEST FAIL: PSS480-002 synthetic ROM load failed: %s\n", msg.toRawUTF8());
+                    return false;
+                }
+                auto e = p.getExtendedSettings();
+                e.rt.turboMidi = true;
+                e.rt.limiterMode = limiterMode;
+                e.rt.zeroLatencyMode = false;
+                e.rt.masterVolumeDb = masterDb;
+                p.applyExtendedSettings(e);
+                p.prepareToPlay(48000.0, 512);
+                const int expectedLat = (limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Lookahead)) ? 64 : 0;
+                if (p.getLatencySamples() != expectedLat) {
+                    std::printf("UI TEST FAIL: PSS480-002 expected latency %d, got %d\n", expectedLat, p.getLatencySamples());
+                    return false;
+                }
+                juce::AudioBuffer<float> multi(6, 512);
+                outIdx = { -1, -1, -1 };
+                outPk = { 0.0f, 0.0f, 0.0f };
+                for (int b = 0; b < 2; ++b) {
+                    multi.clear();
+                    juce::MidiBuffer m;
+                    if (b == 0) m.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+                    p.processBlock(multi, m);
+                    const int chs[3] = { 0, 2, 4 };
+                    for (int bus = 0; bus < 3; ++bus) {
+                        const float* ptr = multi.getReadPointer(chs[bus]);
+                        for (int i = 0; i < 512; ++i) {
+                            const float v = std::fabs(ptr[i]);
+                            if (v > outPk[bus]) {
+                                outPk[bus] = v;
+                                outIdx[bus] = b * 512 + i;
+                            }
+                        }
+                    }
+                }
+                // Verify reset() clears the 64-sample Lookahead delay ring so a buffered drum impulse does not leak
+                if (expectedLat == 64) {
+                    OpenPSS480AudioProcessor p2;
+                    p2.enableAllBuses();
+                    juce::String m2;
+                    if (!p2.loadRomFile(tmpPgm, m2) || !p2.loadRomFile(tmpWave, m2)) return false;
+                    p2.applyExtendedSettings(e);
+                    p2.prepareToPlay(48000.0, 512);
+                    juce::MidiBuffer lateNote;
+                    lateNote.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 480);
+                    multi.clear();
+                    p2.processBlock(multi, lateNote);
+                    p2.reset();
+                    multi.clear();
+                    juce::MidiBuffer empty;
+                    p2.processBlock(multi, empty);
+                    float leakedDr = 0.0f;
+                    const float* drPtr = multi.getReadPointer(4);
+                    for (int i = 0; i < 512; ++i) leakedDr = std::max(leakedDr, std::fabs(drPtr[i]));
+                    if (leakedDr > outPk[2] * 0.05f) {
+                        std::printf("UI TEST FAIL: PSS480-002 reset() leaked buffered Lookahead drum impulse (%.5f vs peak %.5f)\n",
+                                    leakedDr, outPk[2]);
+                        return false;
+                    }
+                    // Also verify switching back to Off clears latency cleanly
+                    e.rt.limiterMode = 0;
+                    p2.applyExtendedSettings(e);
+                    if (p2.getLatencySamples() != 0) {
+                        std::printf("UI TEST FAIL: PSS480-002 switching to Off kept non-zero latency %d\n", p2.getLatencySamples());
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            std::array<int, 3> idxOff{}, idxLa{};
+            std::array<float, 3> pkOff{}, pkLa{};
+            if (!measurePeaks(0, 0.0f, idxOff, pkOff) || !measurePeaks(3, -6.0f, idxLa, pkLa))
+                return 1;
+            if (pkOff[1] < 0.05f || pkOff[2] < 0.05f || pkLa[1] < 0.05f || pkLa[2] < 0.05f) {
+                std::printf("UI TEST FAIL: PSS480-002 missing FM/Drum signal (off=%.3f/%.3f la=%.3f/%.3f)\n",
+                            pkOff[1], pkOff[2], pkLa[1], pkLa[2]);
+                return 1;
+            }
+            if (idxLa[0] != idxOff[0] + 64 || idxLa[1] != idxOff[1] + 64 || idxLa[2] != idxOff[2] + 64) {
+                std::printf("UI TEST FAIL: PSS480-002 PDC mismatch off=(%d,%d,%d) la=(%d,%d,%d)\n",
+                            idxOff[0], idxOff[1], idxOff[2], idxLa[0], idxLa[1], idxLa[2]);
+                return 1;
+            }
+            // Verify masterVolumeDb (-6 dB) scales Main without altering aux stems
+            if (std::fabs(pkLa[1] - pkOff[1]) > 1e-4f || std::fabs(pkLa[2] - pkOff[2]) > 1e-4f || pkLa[0] >= pkOff[0] * 0.65f) {
+                std::printf("UI TEST FAIL: PSS480-002 aux stems must stay unattenuated (off=%.3f/%.3f/%.3f la=%.3f/%.3f/%.3f)\n",
+                            pkOff[0], pkOff[1], pkOff[2], pkLa[0], pkLa[1], pkLa[2]);
+                return 1;
+            }
+        }
     }
 
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");

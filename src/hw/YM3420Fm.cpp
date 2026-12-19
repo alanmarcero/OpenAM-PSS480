@@ -161,7 +161,7 @@ void YM3420Fm::setOperatorKeyOn(Operator& op, bool on, uint8_t keyCode) {
     } else if (!on && op.keyOn) {
         op.keyOn = false;
         if (op.egState != EgState::Off) {
-            op.egState = EgState::Release;
+            op.egState = (op.egReverb && op.egLevel >= 0x0C0u) ? EgState::ReverbTail : EgState::Release;
         }
     }
 }
@@ -335,13 +335,13 @@ void YM3420Fm::stepTimers() {
 }
 
 void YM3420Fm::stepLfo() {
-    // Yamaha OPM-like LFO frequency divider:
-    // At lfoFreq_ = 0x31 (~5.5 Hz vibrato) with 24-bit accumulator @ 57,291.67 Hz:
-    // inc ≈ (16 + (lfoFreq & 0x0F)) << (lfoFreq >> 4) -> shifted to yield ~5.5 Hz at 0x31.
-    // Let's calibrate: at lfoFreq=0x31 -> (16 + 1) << 3 = 136. 5.5 Hz * 2^24 / 57291.67 = 1610 -> ~12 * 136!
+    // Yamaha OPM-like LFO frequency divider for bits 5:0 (0x2E ≈ 4.92 Hz, 0x31 ≈ 5.57 Hz @ 57,291.67 Hz).
+    // Bits 7:6 await hardware measurement; use bounded multipliers (matching OpenAM-PSS680) instead of exp > 3.
     const uint32_t mant = 16u + (lfoFreq_ & 0x0Fu);
-    const uint32_t exp  = (lfoFreq_ >> 4) & 0x0Fu;
-    const uint32_t inc  = (mant << std::min<uint32_t>(exp, 12u)) * 12u;
+    const uint32_t exp  = (lfoFreq_ >> 4) & 0x03u;
+    uint32_t inc = (mant << exp) * 12u;
+    if (lfoFreq_ & 0x40u) inc = (inc * 27u) / 20u;
+    if (lfoFreq_ & 0x80u) inc = (inc * 3u) / 2u;
     const uint8_t prevP8 = static_cast<uint8_t>(lfoPhase_ >> 16);
     lfoPhase_ = (lfoPhase_ + inc) & 0x00FFFFFFu;
 
@@ -461,7 +461,7 @@ void YM3420Fm::stepOpEnvelope(Operator& op, uint8_t keyCode) {
         break;
     }
     case EgState::ReverbTail: {
-        const uint8_t relRate = static_cast<uint8_t>((op.rr > 0) ? (op.rr * 4 + 2) : 20);
+        const uint8_t relRate = static_cast<uint8_t>(op.rr * 4 + 2);
         const uint8_t baseRr = std::min<uint8_t>(relRate, 20);
         const uint8_t effRate = static_cast<uint8_t>(std::min<int>(63, baseRr + ksr));
         const uint8_t step = egRateStep(effRate, egCounter_);

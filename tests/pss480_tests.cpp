@@ -538,11 +538,246 @@ void runFullVerification(const std::vector<uint8_t>& pgm, const std::vector<uint
                 l10Init, board.displayLatch(10));
 }
 
+void testDspRegressionsNoRom() {
+    std::printf("=== Test 1c: DSP Regressions (PSS480-001/003/004) ===\n");
+
+    auto makeSynthRom = [](bool ultrasonic) {
+        std::vector<uint8_t> rom(PSS480Board::kPgmRomSize, 0xEA);
+        size_t pc = 0;
+        auto emitSta = [&](uint16_t addr, uint8_t val) {
+            rom[pc++] = 0xA9; rom[pc++] = val;
+            rom[pc++] = 0x8D; rom[pc++] = static_cast<uint8_t>(addr & 0xFF); rom[pc++] = static_cast<uint8_t>(addr >> 8);
+        };
+        emitSta(0x0220, 0x40); // voice 0 out enable
+        emitSta(0x0240, 0x01); // mod MUL=1
+        emitSta(0x0260, 0x7F); // mod silent
+        emitSta(0x0280, 0x3F);
+        if (ultrasonic) {
+            // fnum=6863, block=7, mul=4 -> ~23,999 Hz carrier at 57,291.67 Hz
+            emitSta(0x0248, 0x04);
+            emitSta(0x0268, 0x0A); // wave 0, TL=10
+            emitSta(0x02C8, 0x00);
+            emitSta(0x0228, (6863 >> 6) & 0x1F);
+            emitSta(0x0230, 6863 & 0x3F);
+            emitSta(0x0238, (((6863 >> 11) & 3) << 5) | (7 << 2));
+        } else {
+            // fnum=4027, block=4, mul=1, wave=2 (half-wave sine -> +0.15 DC raw)
+            emitSta(0x0248, 0x01);
+            emitSta(0x0268, 0x0A);
+            emitSta(0x02C8, 0x80);
+            emitSta(0x0228, (4027 >> 6) & 0x1F);
+            emitSta(0x0230, 4027 & 0x3F);
+            emitSta(0x0238, (((4027 >> 11) & 3) << 5) | (4 << 2));
+        }
+        emitSta(0x0288, 0x3F); // AR=63
+        emitSta(0x02A8, 0x00);
+        emitSta(0x02E8, 0x00);
+        emitSta(0x0208, 0x18); // Key-On voice 0
+        // Trigger RYP7 channel 0 wave 0 (center pan, atten=0)
+        emitSta(0x1001, 0x60);
+        emitSta(0x1002, 0x00);
+        emitSta(0x1000, 0x00);
+        const uint16_t loopAddr = static_cast<uint16_t>(0x8000 + pc);
+        rom[pc++] = 0x4C;
+        rom[pc++] = static_cast<uint8_t>(loopAddr & 0xFF);
+        rom[pc++] = static_cast<uint8_t>(loopAddr >> 8);
+        rom[0x7FFC] = 0x00;
+        rom[0x7FFD] = 0x80;
+        return rom;
+    };
+
+    auto makeImpulseWaveRom = []() {
+        std::vector<uint8_t> w(PSS480Board::kWaveRomSize, 0x00);
+        // Header: wave 0 = 8-bit PCM starting at 0x0101, ending at 0x1000
+        w[0] = 0x21; w[1] = 0x00;
+        w[2] = 0x00; w[3] = 0x02;
+        w[0x0101] = 127;
+        return w;
+    };
+
+    // PSS480-001: half-wave DC blocker on fmOutL/R at 44.1 & 48 kHz + ultrasonic stopband parity (>22 kHz)
+    const auto halfWaveRom = makeSynthRom(false);
+    const auto ultraRom = makeSynthRom(true);
+    const auto waveRom = makeImpulseWaveRom();
+    for (double sr : { 44100.0, 48000.0 }) {
+        PSS480Board b;
+        CHECK(b.loadProgramRom(halfWaveRom.data(), halfWaveRom.size()), "PSS480-001 synth ROM load");
+        b.reset(false);
+        b.setDrumMix(0.0f);
+        const int n = static_cast<int>(sr * 0.6);
+        std::vector<float> mL(n), mR(n), fL(n), fR(n), dL(n), dR(n);
+        b.renderAudioMulti(mL.data(), mR.data(), fL.data(), fR.data(), dL.data(), dR.data(), n, sr);
+        const int start = static_cast<int>(sr * 0.5);
+        double sumML = 0.0, sumFL = 0.0, sumFR = 0.0;
+        float maxStemDiff = 0.0f;
+        for (int i = start; i < n; ++i) {
+            CHECK(std::isfinite(fL[i]) && std::isfinite(fR[i]) && std::isfinite(mL[i]), "PSS480-001 finite");
+            sumML += mL[i];
+            sumFL += fL[i];
+            sumFR += fR[i];
+            maxStemDiff = std::max(maxStemDiff, std::max(std::fabs(fL[i] - mL[i]), std::fabs(fR[i] - mR[i])));
+        }
+        const double cnt = static_cast<double>(n - start);
+        CHECK(std::fabs(sumFL / cnt) < 0.005 && std::fabs(sumFR / cnt) < 0.005 && std::fabs(sumML / cnt) < 0.005,
+              "PSS480-001 DC offset at %.0f Hz: main=%.5f fmL=%.5f fmR=%.5f", sr, sumML / cnt, sumFL / cnt, sumFR / cnt);
+        CHECK(maxStemDiff < 1e-5f, "PSS480-001 fmOut must match main when drumMix=0 (diff=%.7f)", maxStemDiff);
+    }
+
+    auto measureRmsNative = [&](const std::vector<uint8_t>& pgm, bool filterOn, float fmMix, float drumMix, int skip, int len) {
+        PSS480Board b;
+        b.loadProgramRom(pgm.data(), pgm.size());
+        b.loadWaveRom(waveRom.data(), waveRom.size());
+        b.setAnalogFilterEnabled(filterOn);
+        b.setFmMix(fmMix);
+        b.setDrumMix(drumMix);
+        b.reset(false);
+        double eM = 0.0, eF = 0.0, eD = 0.0;
+        double eM24 = 0.0, eF24 = 0.0, eD24 = 0.0;
+        double s1M = 0, s2M = 0, s1F = 0, s2F = 0, s1D = 0, s2D = 0;
+        const double coeff = 2.0 * std::cos(2.0 * 3.14159265358979323846 * 24000.0 / YM3420Fm::kSampleRateHz);
+        for (int i = 0; i < skip + len; ++i) {
+            float mL = 0, mR = 0, fL = 0, fR = 0, dL = 0, dR = 0;
+            b.stepNativeSampleSplit(mL, mR, fL, fR, dL, dR);
+            if (i < skip) continue;
+            eM += double(mL) * mL; eF += double(fL) * fL; eD += double(dL) * dL;
+            const double tM = mL + coeff * s1M - s2M; s2M = s1M; s1M = tM;
+            const double tF = fL + coeff * s1F - s2F; s2F = s1F; s1F = tF;
+            const double tD = dL + coeff * s1D - s2D; s2D = s1D; s1D = tD;
+        }
+        eM24 = s1M * s1M + s2M * s2M - coeff * s1M * s2M;
+        eF24 = s1F * s1F + s2F * s2F - coeff * s1F * s2F;
+        eD24 = s1D * s1D + s2D * s2D - coeff * s1D * s2D;
+        return std::array<double, 6>{ std::sqrt(eM / len), std::sqrt(eF / len), std::sqrt(eD / len),
+                                      std::sqrt(std::max(0.0, eM24)), std::sqrt(std::max(0.0, eF24)), std::sqrt(std::max(0.0, eD24)) };
+    };
+    const auto fmOff = measureRmsNative(ultraRom, false, 1.0f, 0.0f, 1024, 4096);
+    const auto fmOn  = measureRmsNative(ultraRom, true,  1.0f, 0.0f, 1024, 4096);
+    const double fmMainAttenDb = 20.0 * std::log10(std::max(1e-9, fmOn[0] / std::max(1e-9, fmOff[0])));
+    const double fmStemAttenDb = 20.0 * std::log10(std::max(1e-9, fmOn[1] / std::max(1e-9, fmOff[1])));
+    CHECK(fmStemAttenDb < -12.0 && std::fabs(fmStemAttenDb - fmMainAttenDb) < 0.05,
+          "PSS480-001 FM 24kHz stopband attenuation: main=%.2f dB fm=%.2f dB", fmMainAttenDb, fmStemAttenDb);
+
+    const auto drOff = measureRmsNative(ultraRom, false, 0.0f, 1.0f, 0, 2048);
+    const auto drOn  = measureRmsNative(ultraRom, true,  0.0f, 1.0f, 0, 2048);
+    const double drMainAttenDb = 20.0 * std::log10(std::max(1e-9, drOn[3] / std::max(1e-9, drOff[3])));
+    const double drStemAttenDb = 20.0 * std::log10(std::max(1e-9, drOn[5] / std::max(1e-9, drOff[5])));
+    CHECK(drStemAttenDb < -12.0 && std::fabs(drStemAttenDb - drMainAttenDb) < 0.05,
+          "PSS480-001 Drum 24kHz stopband attenuation: main=%.2f dB drum=%.2f dB", drMainAttenDb, drStemAttenDb);
+
+    // PSS480-003: YM3420 LFO frequency across low & high $0216 values (no audio-rate explosion >= 0x40)
+    auto measureLfoHz = [](uint8_t lfoReg) {
+        YM3420Fm fm;
+        fm.writeReg(0x16, lfoReg);
+        fm.writeReg(0x1E, 0x01); // square LFO
+        fm.writeReg(0x17, 0x7F); // max AMD
+        fm.writeReg(0x18, 0x03); // max AMS
+        fm.writeReg(0x20, 0x40);
+        fm.writeReg(0x40, 0x01); fm.writeReg(0x60, 0x7F); fm.writeReg(0x80, 0x3F);
+        fm.writeReg(0x48, 0x01); fm.writeReg(0x68, 0x00); fm.writeReg(0x88, 0x3F);
+        fm.writeReg(0xA8, 0x80); // AME=1
+        fm.writeReg(0x28, (4027 >> 6) & 0x1F); fm.writeReg(0x30, 4027 & 0x3F);
+        fm.writeReg(0x38, (((4027 >> 11) & 3) << 5) | (6 << 2)); // ~1760 Hz carrier
+        fm.writeReg(0x08, 0x18);
+        constexpr int kWin = 32;
+        constexpr int kTotal = static_cast<int>(YM3420Fm::kSampleRateHz * 3.0);
+        std::vector<int> edges;
+        bool prevHigh = false;
+        for (int i = 0; i + kWin <= kTotal; i += kWin) {
+            float pk = 0.0f, r = 0.0f;
+            for (int j = 0; j < kWin; ++j) {
+                float l = 0.0f;
+                fm.stepSample(l, r);
+                pk = std::max(pk, std::fabs(l));
+            }
+            // High half (amBase=0) peaks ~1.14; attenuated half (amBase=126) peaks ~0.57
+            const bool high = pk > 0.85f;
+            if (i >= kWin * 4 && high && !prevHigh) edges.push_back(i);
+            prevHigh = high;
+        }
+        if (edges.size() < 2) return 0.0;
+        return YM3420Fm::kSampleRateHz * (edges.size() - 1) / static_cast<double>(edges.back() - edges.front());
+    };
+    struct LfoExpect { uint8_t reg; double minHz; double maxHz; };
+    const LfoExpect lfoCases[] = {
+        { 0x2D, 4.5, 5.0 },
+        { 0x2E, 4.7, 5.15 },
+        { 0x31, 5.35, 5.8 },
+        { 0x6D, 0.5, 32.0 },
+        { 0x6E, 0.5, 32.0 },
+        { 0xEE, 0.5, 32.0 },
+        { 0xEF, 0.5, 32.0 },
+        { 0xFF, 0.5, 32.0 },
+    };
+    for (const auto& tc : lfoCases) {
+        const double hz = measureLfoHz(tc.reg);
+        CHECK(hz >= tc.minHz && hz <= tc.maxHz,
+              "PSS480-003 LFO $0216=0x%02X got %.2f Hz (expected %.2f..%.2f Hz)", tc.reg, hz, tc.minHz, tc.maxHz);
+    }
+
+    // PSS480-004: (1) egReverb=true with rr=0 must NOT speed up past egLevel=0xC0
+    {
+        auto runRr0 = [](bool rev) {
+            YM3420Fm fm;
+            fm.writeReg(0x20, 0x40);
+            fm.writeReg(0x40, 0x01); fm.writeReg(0x60, 0x7F); fm.writeReg(0x80, 0x3F);
+            fm.writeReg(0x48, 0x01); fm.writeReg(0x68, rev ? 0x80 : 0x00); fm.writeReg(0x88, 0x3F);
+            fm.writeReg(0xA8, 0x3F); // D1R=63 -> drops quickly to D1L=8 (egLevel=0x100 >= 0xC0)
+            fm.writeReg(0xE8, 0x80); // D1L=8, RR=0
+            fm.writeReg(0x28, (4027 >> 6) & 0x1F); fm.writeReg(0x30, 4027 & 0x3F);
+            fm.writeReg(0x38, (((4027 >> 11) & 3) << 5) | (4 << 2));
+            fm.writeReg(0x08, 0x18);
+            float l = 0.0f, r = 0.0f;
+            for (int i = 0; i < 600; ++i) fm.stepSample(l, r);
+            fm.writeReg(0x08, 0x00);
+            for (int i = 0; i < 100000; ++i) fm.stepSample(l, r);
+            float pk = 0.0f;
+            for (int i = 0; i < 1024; ++i) {
+                fm.stepSample(l, r);
+                pk = std::max(pk, std::fabs(l));
+            }
+            return pk;
+        };
+        const float pDry = runRr0(false);
+        const float pRev = runRr0(true);
+        CHECK(pDry > 0.01f && std::fabs(pRev - pDry) <= pDry * 0.01f,
+              "PSS480-004 egReverb rr=0 must match normal release rate 2 (dry=%.5f rev=%.5f)", pDry, pRev);
+    }
+
+    // PSS480-004: (2) Key-Off at egLevel >= 0xC0 with egReverb=true, rr=15 must enter ReverbTail immediately (not 1 tick of rate 62)
+    {
+        auto firstTickRatio = [](bool rev) {
+            YM3420Fm fm;
+            fm.writeReg(0x20, 0x40);
+            fm.writeReg(0x40, 0x01); fm.writeReg(0x60, 0x7F); fm.writeReg(0x80, 0x3F);
+            fm.writeReg(0x48, 0x01); fm.writeReg(0x68, rev ? 0x80 : 0x00); fm.writeReg(0x88, 0x3F);
+            fm.writeReg(0xA8, 0x3F); // D1R=63 -> settles at D1L=8 (egLevel=0x100 >= 0xC0)
+            fm.writeReg(0xE8, 0x8F); // D1L=8, RR=15
+            fm.writeReg(0x28, (4027 >> 6) & 0x1F); fm.writeReg(0x30, 4027 & 0x3F);
+            fm.writeReg(0x38, (((4027 >> 11) & 3) << 5) | (4 << 2));
+            fm.writeReg(0x08, 0x18);
+            // 599 samples -> egClockDiv_=2 (egCounter_=199); next sample executes EG tick #200 (200 % 64 != 0, so rate 20 steps 0 while rate 62 steps 8!)
+            float l = 0.0f, r = 0.0f;
+            for (int i = 0; i < 599; ++i) fm.stepSample(l, r);
+            const float before = fm.getVoiceTelemetry(0).carEnvLevel;
+            fm.writeReg(0x08, 0x00);
+            fm.stepSample(l, r);
+            const float after = fm.getVoiceTelemetry(0).carEnvLevel;
+            return (before > 0.0f) ? (after / before) : 0.0f;
+        };
+        const float rDry = firstTickRatio(false);
+        const float rRev = firstTickRatio(true);
+        CHECK(rDry < 0.94f && rRev > 0.985f,
+              "PSS480-004 Key-Off >=0xC0 must enter ReverbTail on tick 1 (dryRatio=%.4f revRatio=%.4f)", rDry, rRev);
+    }
+    std::printf("  DSP regressions test complete.\n");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     testCpu65C02();
     testPitchWheelAndKeyboardMatrix();
+    testDspRegressionsNoRom();
 
     if (argc < 2) {
         std::printf("Usage: pss480_tests <pgm_rom.bin> [wave_rom.bin] [--probe-buttons] [--full-verify]\n");
@@ -730,6 +965,64 @@ int main(int argc, char** argv) {
             cpu.PC = 0x2000;
             cpu.step(fb);
             CHECK(cpu.A == 0x80 && (cpu.P & pss480::Cpu65C02::FLAG_V) != 0, "65C02 BCD ADC sets V from intermediate sum");
+        }
+
+        // Regression (PSS480-001, real XE418C00): find a half-wave Carrier voice (wave 2 or 3) and verify
+        // DC blocking + matching stem behavior on fmOutL/R at 44.1 kHz and 48 kHz.
+        {
+            int hwVoice = -1;
+            for (int v = 0; v < 100 && hwVoice < 0; ++v) {
+                PSS480Board probe;
+                probe.loadProgramRom(pgm.data(), pgm.size());
+                if (!wave.empty()) probe.loadWaveRom(wave.data(), wave.size());
+                probe.reset(false);
+                runBoardMs(probe, 750);
+                const uint8_t pcMsg[2] = { 0xC0, static_cast<uint8_t>(v) };
+                probe.sendMidiBytes(pcMsg, 2);
+                runBoardMs(probe, 20);
+                const uint8_t noteOn[3] = { 0x90, 60, 100 };
+                probe.sendMidiBytes(noteOn, 3);
+                runBoardMs(probe, 40);
+                for (int ch = 0; ch < YM3420Fm::kNumVoices; ++ch) {
+                    const auto vt = probe.fm().getVoiceTelemetry(ch);
+                    if (vt.keyOn && vt.carWave >= 2) {
+                        hwVoice = v;
+                        break;
+                    }
+                }
+            }
+            CHECK(hwVoice >= 0, "PSS480-001: expected at least one XE418C00 half-wave Carrier voice");
+            if (hwVoice >= 0) {
+                for (double sr : { 44100.0, 48000.0 }) {
+                    PSS480Board b;
+                    b.loadProgramRom(pgm.data(), pgm.size());
+                    if (!wave.empty()) b.loadWaveRom(wave.data(), wave.size());
+                    b.reset(false);
+                    runBoardMs(b, 750);
+                    const uint8_t pcMsg[2] = { 0xC0, static_cast<uint8_t>(hwVoice) };
+                    b.sendMidiBytes(pcMsg, 2);
+                    runBoardMs(b, 20);
+                    const uint8_t noteOn[3] = { 0x90, 60, 100 };
+                    b.sendMidiBytes(noteOn, 3);
+                    const int n = static_cast<int>(sr * 0.6);
+                    std::vector<float> mL(n), mR(n), fL(n), fR(n), dL(n), dR(n);
+                    b.renderAudioMulti(mL.data(), mR.data(), fL.data(), fR.data(), dL.data(), dR.data(), n, sr);
+                    const int start = static_cast<int>(sr * 0.35);
+                    double sumML = 0.0, sumFL = 0.0, sumFR = 0.0;
+                    bool finite = true;
+                    for (int i = start; i < n; ++i) {
+                        if (!std::isfinite(mL[i]) || !std::isfinite(fL[i]) || !std::isfinite(fR[i])) finite = false;
+                        sumML += mL[i];
+                        sumFL += fL[i];
+                        sumFR += fR[i];
+                    }
+                    const double cnt = static_cast<double>(n - start);
+                    CHECK(finite, "PSS480-001 real-ROM non-finite at %.0f Hz", sr);
+                    CHECK(std::fabs(sumFL / cnt) < 0.005 && std::fabs(sumFR / cnt) < 0.005 && std::fabs(sumML / cnt) < 0.005,
+                          "PSS480-001 real-ROM V%02d DC at %.0f Hz: main=%.5f fmL=%.5f fmR=%.5f",
+                          hwVoice, sr, sumML / cnt, sumFL / cnt, sumFR / cnt);
+                }
+            }
         }
     }
 

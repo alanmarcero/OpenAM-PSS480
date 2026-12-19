@@ -86,10 +86,9 @@ void PSS480Board::reset(bool preserveSram) {
     std::memset(histFmR_, 0, sizeof(histFmR_));
     std::memset(histDrL_, 0, sizeof(histDrL_));
     std::memset(histDrR_, 0, sizeof(histDrR_));
-    dcPrevInL_ = dcPrevOutL_ = 0.0f;
-    dcPrevInR_ = dcPrevOutR_ = 0.0f;
-    recon1_.reset();
-    recon2_.reset();
+    mainFilter_.reset();
+    fmFilter_.reset();
+    drFilter_.reset();
     updateReconFilter(reconHostRate_ > 1000.0 ? reconHostRate_ : 48000.0);
     chorusBuf_.fill(0.0f);
     chorusWritePos_ = 0;
@@ -380,38 +379,14 @@ void PSS480Board::stepNativeSampleSplit(float& outL, float& outR,
     }
     chorusWritePos_ = (chorusWritePos_ + 1) & (kChorusBufSize - 1);
 
-    fmLOut = fmStereoL * fmMix_ * masterGain_;
-    fmROut = fmStereoR * fmMix_ * masterGain_;
-    drLOut = drL * drumMix_ * masterGain_;
-    drROut = drR * drumMix_ * masterGain_;
+    const float rawFmL = fmStereoL * fmMix_ * masterGain_;
+    const float rawFmR = fmStereoR * fmMix_ * masterGain_;
+    const float rawDrL = drL * drumMix_ * masterGain_;
+    const float rawDrR = drR * drumMix_ * masterGain_;
 
-    float mixL = fmLOut + drLOut;
-    float mixR = fmROut + drROut;
-
-    constexpr float kDcR = 0.9993f;
-    const float hpL = mixL - dcPrevInL_ + kDcR * dcPrevOutL_;
-    dcPrevInL_ = mixL;
-    dcPrevOutL_ = hpL;
-    const float hpR = mixR - dcPrevInR_ + kDcR * dcPrevOutR_;
-    dcPrevInR_ = mixR;
-    dcPrevOutR_ = hpR;
-
-    if (analogFilterEnabled_) {
-        auto stepBq = [](Biquad& bq, float inL, float inR, float& oL, float& oR) {
-            oL = bq.b0 * inL + bq.z1L;
-            bq.z1L = bq.b1 * inL - bq.a1 * oL + bq.z2L;
-            bq.z2L = bq.b2 * inL - bq.a2 * oL;
-            oR = bq.b0 * inR + bq.z1R;
-            bq.z1R = bq.b1 * inR - bq.a1 * oR + bq.z2R;
-            bq.z2R = bq.b2 * inR - bq.a2 * oR;
-        };
-        float mL = 0.0f, mR = 0.0f;
-        stepBq(recon1_, hpL, hpR, mL, mR);
-        stepBq(recon2_, mL, mR, outL, outR);
-    } else {
-        outL = hpL;
-        outR = hpR;
-    }
+    applyPostDacBus(mainFilter_, rawFmL + rawDrL, rawFmR + rawDrR, outL, outR);
+    applyPostDacBus(fmFilter_, rawFmL, rawFmR, fmLOut, fmROut);
+    applyPostDacBus(drFilter_, rawDrL, rawDrR, drLOut, drROut);
 
     // C^1-continuous soft-clip knee at +-0.95 (0.05 * 20.0 = 1.0 slope match)
     auto softClip = [](float x) -> float {
@@ -457,7 +432,7 @@ void PSS480Board::updateReconFilter(double hostSampleRate) {
     const double w0 = 2.0 * 3.14159265358979323846 * fc / YM3420Fm::kSampleRateHz;
     const double cw = std::cos(w0);
     const double sw = std::sin(w0);
-    auto design = [&](Biquad& bq, double q) {
+    auto design = [&](BiquadCoeffs& bq, double q) {
         const double alpha = sw / (2.0 * q);
         const double invA0 = 1.0 / (1.0 + alpha);
         bq.b0 = static_cast<float>(((1.0 - cw) * 0.5) * invA0);
@@ -466,8 +441,43 @@ void PSS480Board::updateReconFilter(double hostSampleRate) {
         bq.a1 = static_cast<float>((-2.0 * cw) * invA0);
         bq.a2 = static_cast<float>((1.0 - alpha) * invA0);
     };
-    design(recon1_, 0.541196100146197);
-    design(recon2_, 1.3065629648763766);
+    design(recon1Coeffs_, 0.541196100146197);
+    design(recon2Coeffs_, 1.3065629648763766);
+}
+
+void PSS480Board::PostDacState::flushDenormals() {
+    auto flushDn = [](float& v) { if (std::fabs(v) < 1.0e-24f) v = 0.0f; };
+    flushDn(dcPrevOutL); flushDn(dcPrevOutR);
+    flushDn(recon1.z1L); flushDn(recon1.z2L); flushDn(recon1.z1R); flushDn(recon1.z2R);
+    flushDn(recon2.z1L); flushDn(recon2.z2L); flushDn(recon2.z1R); flushDn(recon2.z2R);
+}
+
+void PSS480Board::applyPostDacBus(PostDacState& st, float inL, float inR, float& outL, float& outR) const {
+    constexpr float kDcR = 0.9993f;
+    const float hpL = inL - st.dcPrevInL + kDcR * st.dcPrevOutL;
+    st.dcPrevInL = inL;
+    st.dcPrevOutL = hpL;
+    const float hpR = inR - st.dcPrevInR + kDcR * st.dcPrevOutR;
+    st.dcPrevInR = inR;
+    st.dcPrevOutR = hpR;
+
+    if (!analogFilterEnabled_) {
+        outL = hpL;
+        outR = hpR;
+        return;
+    }
+
+    auto stepBq = [](const BiquadCoeffs& c, BiquadState& s, float xL, float xR, float& oL, float& oR) {
+        oL = c.b0 * xL + s.z1L;
+        s.z1L = c.b1 * xL - c.a1 * oL + s.z2L;
+        s.z2L = c.b2 * xL - c.a2 * oL;
+        oR = c.b0 * xR + s.z1R;
+        s.z1R = c.b1 * xR - c.a1 * oR + s.z2R;
+        s.z2R = c.b2 * xR - c.a2 * oR;
+    };
+    float mL = 0.0f, mR = 0.0f;
+    stepBq(recon1Coeffs_, st.recon1, hpL, hpR, mL, mR);
+    stepBq(recon2Coeffs_, st.recon2, mL, mR, outL, outR);
 }
 
 void PSS480Board::renderAudioMulti(float* mainL, float* mainR,
@@ -502,10 +512,9 @@ void PSS480Board::renderAudioMulti(float* mainL, float* mainR,
         if (drumOutL) drumOutL[i] = hermite4(histDrL_[0], histDrL_[1], histDrL_[2], histDrL_[3], t);
         if (drumOutR) drumOutR[i] = hermite4(histDrR_[0], histDrR_[1], histDrR_[2], histDrR_[3], t);
     }
-    auto flushDn = [](float& v) { if (std::fabs(v) < 1.0e-24f) v = 0.0f; };
-    flushDn(dcPrevOutL_); flushDn(dcPrevOutR_);
-    flushDn(recon1_.z1L); flushDn(recon1_.z2L); flushDn(recon1_.z1R); flushDn(recon1_.z2R);
-    flushDn(recon2_.z1L); flushDn(recon2_.z2L); flushDn(recon2_.z1R); flushDn(recon2_.z2R);
+    mainFilter_.flushDenormals();
+    fmFilter_.flushDenormals();
+    drFilter_.flushDenormals();
 }
 
 void PSS480Board::sendMidiByte(uint8_t byte) {
