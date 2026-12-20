@@ -376,6 +376,7 @@ void OpenPSS480AudioProcessorEditor::togglePatchBrowserOverlay() {
         processor_.deleteUserPatchBank(id);
         if (patchBrowser_) patchBrowser_->reload();
     };
+    cb.onRescan = [this] { processor_.rebuildPatchManagerBanks(); };
     cb.onClose = [this] { patchBrowser_.reset(); repaint(); };
 
     patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));
