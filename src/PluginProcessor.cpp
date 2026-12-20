@@ -1218,44 +1218,53 @@ void OpenPSS480AudioProcessor::rebuildPatchManagerBanks() {
     }
 
     // 3. Unlimited User Patch Banks on Disk
-    auto scanFolder = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder, int idx) {
+    auto scanFolder = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder,
+                          bool recursive = true, bool readOnly = false, bool skipIfEmpty = false) {
+        const auto files = suite::PatchBankManager::collectPatchFiles(
+            folder, ".pss480patch;.syx;.xml", patchManager_.zipCacheDirectory(), recursive);
+        if (skipIfEmpty && files.empty())
+            return;
+        const int idx = static_cast<int>(banks.size());
         suite::BankRecord b;
         b.id = bankId;
         b.name = bankName;
         b.kind = suite::BankKind::User;
-        b.readOnly = false;
+        b.readOnly = readOnly;
         b.originalIndex = idx;
         b.folderPath = folder;
-        if (folder.isDirectory()) {
-            auto files = folder.findChildFiles(juce::File::findFiles, false, "*.pss480patch;*.syx;*.xml");
-            files.sort();
-            int slot = 0;
-            for (const auto& f : files) {
-                suite::PatchRecord rec;
-                rec.uri = bankId + "::" + f.getFileNameWithoutExtension();
-                rec.bankId = bankId;
-                rec.bankIndex = idx;
-                rec.slotIndex = slot++;
-                rec.name = f.getFileNameWithoutExtension();
-                rec.stdCategory = "Keys";
-                rec.readOnly = false;
-                rec.sourceFile = f;
-                juce::MemoryBlock bytes;
-                if (f.loadFileAsData(bytes) && bytes.getSize() > 0)
-                    rec.contentHash = suite::fnv1a64(bytes.getData(), bytes.getSize());
-                b.patches.push_back(std::move(rec));
-            }
+        int slot = 0;
+        for (const auto& f : files) {
+            suite::PatchRecord rec;
+            rec.uri = bankId + "::" + juce::String(slot) + "::" + f.getFileNameWithoutExtension();
+            rec.bankId = bankId;
+            rec.bankIndex = idx;
+            rec.slotIndex = slot++;
+            rec.name = f.getFileNameWithoutExtension();
+            rec.stdCategory = "Keys";
+            rec.readOnly = readOnly;
+            rec.sourceFile = f;
+            juce::MemoryBlock bytes;
+            if (f.loadFileAsData(bytes) && bytes.getSize() > 0)
+                rec.contentHash = suite::fnv1a64(bytes.getData(), bytes.getSize());
+            b.patches.push_back(std::move(rec));
         }
         banks.push_back(std::move(b));
     };
 
-    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"), 2);
+    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"));
     if (userBanksRoot_.isDirectory()) {
-        int idx = 3;
+        // Non-recursive root scan picks up loose files/.zips without double-counting subfolders.
+        scanFolder("user_root", "UserBanks Root", userBanksRoot_, false, false, true);
         for (const auto& sub : userBanksRoot_.findChildFiles(juce::File::findDirectories, false)) {
             if (sub.getFileName() == "User") continue;
-            scanFolder("user_" + sub.getFileName(), sub.getFileName(), sub, idx++);
+            scanFolder("user_" + sub.getFileName(), sub.getFileName(), sub);
         }
+    }
+    for (const auto& src : patchManager_.externalSources()) {
+        if (!src.enabled) continue;
+        const juce::File target(src.path);
+        if (!target.exists()) continue;
+        scanFolder("ext_" + src.id, target.getFileNameWithoutExtension(), target, true, true);
     }
 
     patchManager_.setBanks(std::move(banks));
