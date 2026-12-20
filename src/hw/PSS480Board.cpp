@@ -94,6 +94,8 @@ void PSS480Board::reset(bool preserveSram) {
     chorusWritePos_ = 0;
     chorusLfoPhase_ = 0.0f;
     chorusWetMix_ = 0.0f;
+    masterGainCur_ = -1.0f;
+    masterGainLeft_ = 0;
     scopeBuf_.fill(0.0f);
     scopeWritePos_ = 0;
 
@@ -364,13 +366,20 @@ void PSS480Board::stepNativeSampleSplit(float& outL, float& outR,
         const float lfoL = std::sin(chorusLfoPhase_);
         const float lfoR = -lfoL;
         auto readDelay = [&](float delaySamples) -> float {
-            float readPos = static_cast<float>(chorusWritePos_) - delaySamples;
+            const float d = std::clamp(delaySamples, 2.0f, static_cast<float>(kChorusBufSize - 4));
+            float readPos = static_cast<float>(chorusWritePos_) - d;
             while (readPos < 0.0f) readPos += static_cast<float>(kChorusBufSize);
             const int ip = static_cast<int>(readPos);
-            const int i0 = ip & (kChorusBufSize - 1);
-            const int i1 = (i0 + 1) & (kChorusBufSize - 1);
             const float f = readPos - static_cast<float>(ip);
-            return chorusBuf_[i0] + (chorusBuf_[i1] - chorusBuf_[i0]) * f;
+            constexpr int kMask = kChorusBufSize - 1;
+            const float y0 = chorusBuf_[(ip - 1) & kMask];
+            const float y1 = chorusBuf_[ip & kMask];
+            const float y2 = chorusBuf_[(ip + 1) & kMask];
+            const float y3 = chorusBuf_[(ip + 2) & kMask];
+            const float c1 = 0.5f * (y2 - y0);
+            const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            return ((c3 * f + c2) * f + c1) * f + y1;
         };
         const float wetL = readDelay(360.0f + 135.0f * lfoL);
         const float wetR = readDelay(410.0f + 135.0f * lfoR);
@@ -379,10 +388,22 @@ void PSS480Board::stepNativeSampleSplit(float& outL, float& outR,
     }
     chorusWritePos_ = (chorusWritePos_ + 1) & (kChorusBufSize - 1);
 
-    const float rawFmL = fmStereoL * fmMix_ * masterGain_;
-    const float rawFmR = fmStereoR * fmMix_ * masterGain_;
-    const float rawDrL = drL * drumMix_ * masterGain_;
-    const float rawDrR = drR * drumMix_ * masterGain_;
+    constexpr int kMasterRampLen = 286; // 5 ms at YM3420 rate (57,291.7 Hz)
+    if (masterGainCur_ < 0.0f) {
+        masterGainCur_ = masterGainTarget_ = masterGain_;
+        masterGainLeft_ = 0;
+    } else if (std::fabs(masterGain_ - masterGainTarget_) > 0.0f) {
+        masterGainTarget_ = masterGain_;
+        masterGainStep_ = (masterGainTarget_ - masterGainCur_) / static_cast<float>(kMasterRampLen);
+        masterGainLeft_ = kMasterRampLen;
+    }
+    if (masterGainLeft_ > 0)
+        masterGainCur_ = (--masterGainLeft_ > 0) ? (masterGainCur_ + masterGainStep_) : masterGainTarget_;
+
+    const float rawFmL = fmStereoL * fmMix_ * masterGainCur_;
+    const float rawFmR = fmStereoR * fmMix_ * masterGainCur_;
+    const float rawDrL = drL * drumMix_ * masterGainCur_;
+    const float rawDrR = drR * drumMix_ * masterGainCur_;
 
     applyPostDacBus(mainFilter_, rawFmL + rawDrL, rawFmR + rawDrR, outL, outR);
     applyPostDacBus(fmFilter_, rawFmL, rawFmR, fmLOut, fmROut);
