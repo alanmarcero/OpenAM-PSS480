@@ -227,6 +227,10 @@ private:
     float chorusLfoPhase_ = 0.0f;
     float chorusWetMix_   = 0.0f;
     float masterGain_ = 0.90f;
+    float masterGainCur_ = -1.0f;
+    float masterGainTarget_ = 0.90f;
+    float masterGainStep_ = 0.0f;
+    int   masterGainLeft_ = 0;
     float fmMix_      = 1.00f;
     float drumMix_    = 1.00f;
     bool  analogFilterEnabled_ = true;
