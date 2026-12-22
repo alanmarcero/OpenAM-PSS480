@@ -76,6 +76,12 @@ OpenPSS480AudioProcessor::OpenPSS480AudioProcessor()
       apvts(*this, nullptr, "OpenPSS480Params", createParameterLayout()) {
     (void)suite::StandaloneAudioBridge::instance();
     for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
+    ccMasterGain_ = midiCc_.findEntry("masterGain");
+    ccFmMix_ = midiCc_.findEntry("fmMix");
+    ccDrumMix_ = midiCc_.findEntry("drumMix");
+    ccAnalogFilter_ = midiCc_.findEntry("analogFilter");
+    ccPitchWheel_ = midiCc_.findEntry("pitchWheel");
+    ccModWheel_ = midiCc_.findEntry("modWheel");
 
     userBanksRoot_ = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                          .getChildFile("Alan Marcero")
@@ -108,7 +114,34 @@ OpenPSS480AudioProcessor::~OpenPSS480AudioProcessor() {
 }
 
 void OpenPSS480AudioProcessor::timerCallback() {
-    undo_.pushSnapshot(capturePatchStateBlock(), "panel");
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](uint32_t v) {
+        h ^= static_cast<uint64_t>(v);
+        h *= 1099511628211ULL;
+    };
+    auto mixF = [&](float f) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof(bits));
+        mix(bits);
+    };
+    mixF(MidiCcMapping::valueForEntry(ccMasterGain_));
+    mixF(MidiCcMapping::valueForEntry(ccFmMix_));
+    mixF(MidiCcMapping::valueForEntry(ccDrumMix_));
+    mixF(MidiCcMapping::valueForEntry(ccAnalogFilter_));
+    const auto t = telemetryBuf_.read();
+    mix(static_cast<uint32_t>(t.voiceNumber));
+    mix(static_cast<uint32_t>(t.rhythmNumber));
+    mix(static_cast<uint32_t>(t.tempoBpm));
+    mix(static_cast<uint32_t>(t.synthParam));
+    mix(t.stereoSymphonic ? 1u : 0u);
+    for (uint8_t l : t.latches) mix(l);
+    if (h == lastUndoHash_)
+        return;
+    const auto blk = capturePatchStateBlock(true);
+    if (blk.getSize() > 0) {
+        lastUndoHash_ = h;
+        undo_.pushSnapshot(blk, "panel");
+    }
 }
 
 void OpenPSS480AudioProcessor::warmBootLocked(bool preserveSram) {
@@ -775,10 +808,28 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     const auto rt = rtSettings_.read();
     board_.setTurboMidi(rt.turboMidi);
-    board_.setMasterGain(midiCc_.valueFor("masterGain"));
-    board_.setFmMix(midiCc_.valueFor("fmMix"));
-    board_.setDrumMix(midiCc_.valueFor("drumMix"));
-    board_.setAnalogFilterEnabled(midiCc_.valueFor("analogFilter") >= 0.5f);
+    board_.setMasterGain(MidiCcMapping::valueForEntry(ccMasterGain_));
+    board_.setFmMix(MidiCcMapping::valueForEntry(ccFmMix_));
+    board_.setDrumMix(MidiCcMapping::valueForEntry(ccDrumMix_));
+    board_.setAnalogFilterEnabled(MidiCcMapping::valueForEntry(ccAnalogFilter_) >= 0.5f);
+
+    const float pwVal = std::clamp(MidiCcMapping::valueForEntry(ccPitchWheel_), -1.0f, 1.0f);
+    if (std::abs(pwVal - lastPitchWheelApvts_) > 0.002f) {
+        lastPitchWheelApvts_ = pwVal;
+        pitchWheelNorm_.store(pwVal, std::memory_order_relaxed);
+        const uint8_t adc7 = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((pwVal + 1.0f) * 63.5f)), 0, 127));
+        const int pb14 = std::clamp(static_cast<int>(std::lround((pwVal + 1.0f) * 8191.5f)), 0, 16383);
+        board_.setPitchWheel(adc7);
+        const uint8_t pbMsg[3] = { 0xE0, static_cast<uint8_t>(pb14 & 0x7F), static_cast<uint8_t>((pb14 >> 7) & 0x7F) };
+        board_.sendMidiBytes(pbMsg, 3);
+    }
+    const float mwVal = std::clamp(MidiCcMapping::valueForEntry(ccModWheel_), 0.0f, 1.0f);
+    if (std::abs(mwVal - lastModWheelApvts_) > 0.002f) {
+        lastModWheelApvts_ = mwVal;
+        modWheelNorm_.store(mwVal, std::memory_order_relaxed);
+        const uint8_t modMsg[3] = { 0xB0, 0x01, static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(mwVal * 127.0f)), 0, 127)) };
+        board_.sendMidiBytes(modMsg, 3);
+    }
 
     drainPendingCommandsLocked(numSamples);
 
@@ -1425,14 +1476,19 @@ bool OpenPSS480AudioProcessor::deleteUserPatchBank(const juce::String& bankId) {
     return false;
 }
 
-juce::MemoryBlock OpenPSS480AudioProcessor::capturePatchStateBlock() {
+juce::MemoryBlock OpenPSS480AudioProcessor::capturePatchStateBlock(bool tryLock) {
+    std::vector<uint8_t> live;
+    {
+        std::unique_lock<std::mutex> lock(boardMutex_, std::defer_lock);
+        if (tryLock && !lock.try_lock())
+            return {};
+        if (!tryLock)
+            lock.lock();
+        live = board_.saveLiveEditState();
+    }
     juce::ValueTree t("PSS480Patch");
     t.addChild(apvts.copyState(), -1, nullptr);
-    {
-        std::lock_guard<std::mutex> lock(boardMutex_);
-        const auto live = board_.saveLiveEditState();
-        t.setProperty("live", juce::MemoryBlock(live.data(), live.size()), nullptr);
-    }
+    t.setProperty("live", juce::MemoryBlock(live.data(), live.size()), nullptr);
     juce::MemoryBlock mb;
     juce::MemoryOutputStream mos(mb, false);
     t.writeToStream(mos);

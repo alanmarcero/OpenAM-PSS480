@@ -85,7 +85,7 @@ private:
     bool showHoverBar_ = true;
     bool dragHover_ = false;
     int qwertyOctaveOffset_ = 0;
-    std::array<bool, 26> qwertyKeyHeld_{};
+    std::array<bool, 25> qwertyKeyHeld_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenPSS480AudioProcessorEditor)
 };

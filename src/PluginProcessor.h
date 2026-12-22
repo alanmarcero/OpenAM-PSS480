@@ -179,7 +179,7 @@ private:
     void warmBootLocked(bool preserveSram);
     void publishTelemetryLocked();
     bool loadFromZipFile(const juce::File& zipFile, bool& gotPgm, bool& gotWave);
-    juce::MemoryBlock capturePatchStateBlock();
+    juce::MemoryBlock capturePatchStateBlock(bool tryLock = false);
     void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
     pss480::PSS480Board board_;
@@ -193,6 +193,15 @@ private:
     mutable suite::TripleBuffer<Telemetry> telemetryBuf_;
 
     MidiCcMapping midiCc_{ apvts };
+    const MidiCcMapping::Entry* ccMasterGain_ = nullptr;
+    const MidiCcMapping::Entry* ccFmMix_ = nullptr;
+    const MidiCcMapping::Entry* ccDrumMix_ = nullptr;
+    const MidiCcMapping::Entry* ccAnalogFilter_ = nullptr;
+    const MidiCcMapping::Entry* ccPitchWheel_ = nullptr;
+    const MidiCcMapping::Entry* ccModWheel_ = nullptr;
+    float lastPitchWheelApvts_ = 0.0f;
+    float lastModWheelApvts_ = 0.0f;
+    uint64_t lastUndoHash_ = 0;
     suite::StateUndoManager undo_;
     suite::AbCompareSlots abSlots_;
     suite::ExtendedSettings extSettings_;
