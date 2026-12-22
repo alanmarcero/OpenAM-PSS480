@@ -1,11 +1,13 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "BinaryData.h"
 #include "hw/PSS480Catalog.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 
 namespace {
 
@@ -27,6 +29,51 @@ int normToPitchBend14(float bipolarMinus1ToPlus1) {
 void setParamSynced(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float plainVal) {
     if (auto* p = apvts.getParameter(id))
         p->setValueNotifyingHost(p->convertTo0to1(plainVal));
+}
+
+constexpr size_t kFormat00VoiceBytes = 72u;
+
+uint8_t computeFormat00Checksum(const uint8_t* nibbles66) noexcept {
+    uint32_t sum = 0;
+    for (size_t i = 0; i < 66u; ++i)
+        sum += nibbles66[i] & 0x7Fu;
+    return static_cast<uint8_t>((-static_cast<int>(sum)) & 0x7Fu);
+}
+
+bool loadBundledAlanMVoice72(int slotIndex, std::array<uint8_t, kFormat00VoiceBytes>& outPkt, uint8_t targetUserSlot = 0) noexcept {
+    if (slotIndex < 0)
+        return false;
+    const auto* raw = reinterpret_cast<const uint8_t*>(BinaryData::Alan_M_PSS480_Bank_A_syx);
+    const size_t rawLen = static_cast<size_t>(std::max(0, BinaryData::Alan_M_PSS480_Bank_A_syxSize));
+    const size_t off = static_cast<size_t>(slotIndex) * kFormat00VoiceBytes;
+    if (!raw || off + kFormat00VoiceBytes > rawLen)
+        return false;
+    std::memcpy(outPkt.data(), raw + off, kFormat00VoiceBytes);
+    const uint8_t s = static_cast<uint8_t>(std::min<uint8_t>(targetUserSlot, 4u));
+    outPkt[4] = (s >> 4) & 0x0Fu;
+    outPkt[5] = s & 0x0Fu;
+    outPkt[70] = computeFormat00Checksum(outPkt.data() + 4);
+    return true;
+}
+
+const std::vector<std::string>& bundledAlanMVoiceNames() {
+    static const std::vector<std::string> names = []() {
+        std::vector<std::string> out;
+        const char* txt = BinaryData::Alan_M_PSS480_Bank_A_names_txt;
+        const int sz = BinaryData::Alan_M_PSS480_Bank_A_names_txtSize;
+        if (!txt || sz <= 0)
+            return out;
+        std::istringstream iss(std::string(txt, static_cast<size_t>(sz)));
+        std::string line;
+        while (std::getline(iss, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
+                line.pop_back();
+            if (!line.empty())
+                out.push_back(line);
+        }
+        return out;
+    }();
+    return names;
 }
 
 } // namespace
@@ -152,6 +199,34 @@ void OpenPSS480AudioProcessor::warmBootLocked(bool preserveSram) {
     for (int i = 0; i < bootSamples; ++i) {
         float l = 0.0f, r = 0.0f;
         board_.stepNativeSample(l, r);
+    }
+    if (!preserveSram) {
+        const bool prevTurbo = board_.turboMidi();
+        board_.setTurboMidi(true);
+        std::array<uint8_t, kFormat00VoiceBytes> pkt{};
+        for (int s = 0; s < 5; ++s) {
+            if (!loadBundledAlanMVoice72(s, pkt, static_cast<uint8_t>(s)))
+                continue;
+            board_.sendMidiBytes(pkt.data(), pkt.size());
+            const int settle = static_cast<int>(pss480::YM3420Fm::kSampleRateHz * 0.02);
+            for (int i = 0; i < settle; ++i) {
+                float l = 0.0f, r = 0.0f;
+                board_.stepNativeSample(l, r);
+            }
+        }
+        board_.setButtonRaw(4, 0, true);
+        const int holdN = static_cast<int>(pss480::YM3420Fm::kSampleRateHz * 0.05);
+        for (int i = 0; i < holdN; ++i) {
+            float l = 0.0f, r = 0.0f;
+            board_.stepNativeSample(l, r);
+        }
+        board_.setButtonRaw(4, 0, false);
+        const int relN = static_cast<int>(pss480::YM3420Fm::kSampleRateHz * 0.03);
+        for (int i = 0; i < relN; ++i) {
+            float l = 0.0f, r = 0.0f;
+            board_.stepNativeSample(l, r);
+        }
+        board_.setTurboMidi(prevTurbo);
     }
     currentVoiceAtomic_.store(std::clamp(board_.currentVoiceNumber(), 0, 99), std::memory_order_relaxed);
 }
@@ -1222,19 +1297,47 @@ void OpenPSS480AudioProcessor::applyExtendedSettings(const suite::ExtendedSettin
 void OpenPSS480AudioProcessor::rebuildPatchManagerBanks() {
     std::vector<suite::BankRecord> banks;
 
-    // 1. Factory ROM Bank (100 Yamaha PSS-480 Voices 00..99)
+    // 1. Default Bank: Alan M Bank A (100 1-hop translated YM3420 voices)
+    {
+        const auto& names = bundledAlanMVoiceNames();
+        const int count = static_cast<int>(std::max<size_t>(0, BinaryData::Alan_M_PSS480_Bank_A_syxSize / kFormat00VoiceBytes));
+        suite::BankRecord b;
+        b.id = "alan_m_bank_a";
+        b.name = "Alan M Bank A";
+        b.kind = suite::BankKind::Factory;
+        b.readOnly = true;
+        b.originalIndex = 0;
+        const auto* raw = reinterpret_cast<const uint8_t*>(BinaryData::Alan_M_PSS480_Bank_A_syx);
+        for (int v = 0; v < count; ++v) {
+            suite::PatchRecord r;
+            r.uri = "alan_m_bank_a::" + juce::String(v).paddedLeft('0', 3);
+            r.bankId = b.id;
+            r.bankIndex = 0;
+            r.slotIndex = v;
+            r.name = (static_cast<size_t>(v) < names.size())
+                         ? juce::String(names[static_cast<size_t>(v)])
+                         : (juce::String(v).paddedLeft('0', 2) + " Alan M Voice");
+            r.stdCategory = suite::mapNativeCategoryToStandard({}, r.name);
+            r.readOnly = true;
+            r.contentHash = suite::fnv1a64(raw + static_cast<size_t>(v) * kFormat00VoiceBytes, kFormat00VoiceBytes);
+            b.patches.push_back(std::move(r));
+        }
+        banks.push_back(std::move(b));
+    }
+
+    // 2. Factory ROM Bank (100 Yamaha PSS-480 Voices 00..99)
     {
         suite::BankRecord b;
         b.id = "factory_voices";
         b.name = "PSS-480 Factory Voices (00-99)";
         b.kind = suite::BankKind::Factory;
         b.readOnly = true;
-        b.originalIndex = 0;
+        b.originalIndex = 1;
         for (int v = 0; v < 100; ++v) {
             suite::PatchRecord r;
             r.uri = "factory_voices::" + juce::String(v).paddedLeft('0', 2);
             r.bankId = b.id;
-            r.bankIndex = 0;
+            r.bankIndex = 1;
             r.slotIndex = v;
             r.name = juce::String(v).paddedLeft('0', 2) + " " + juce::String(pss480::kVoiceNames[v]);
             r.stdCategory = (v < 20) ? "Keys" : (v < 45) ? "Strings" : (v < 70) ? "Brass" : (v < 85) ? "Lead" : "FX";
@@ -1245,19 +1348,19 @@ void OpenPSS480AudioProcessor::rebuildPatchManagerBanks() {
         banks.push_back(std::move(b));
     }
 
-    // 2. Hardware Digital Synthesizer User Banks 1..5 (SRAM)
+    // 3. Hardware Digital Synthesizer User Banks 1..5 (SRAM)
     {
         suite::BankRecord b;
         b.id = "hw_user_banks";
         b.name = "Hardware Digital Synth Banks (1-5)";
         b.kind = suite::BankKind::HardwareRom;
         b.readOnly = false;
-        b.originalIndex = 1;
+        b.originalIndex = 2;
         for (int s = 0; s < 5; ++s) {
             suite::PatchRecord r;
             r.uri = "hw_user_banks::" + juce::String(s + 1);
             r.bankId = b.id;
-            r.bankIndex = 1;
+            r.bankIndex = 2;
             r.slotIndex = s;
             r.name = "User Bank " + juce::String(s + 1);
             r.stdCategory = "Lead";
@@ -1322,6 +1425,28 @@ void OpenPSS480AudioProcessor::rebuildPatchManagerBanks() {
 }
 
 bool OpenPSS480AudioProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
+    if (rec.bankId == "alan_m_bank_a") {
+        std::array<uint8_t, kFormat00VoiceBytes> pkt{};
+        if (!loadBundledAlanMVoice72(rec.slotIndex, pkt, 0))
+            return false;
+        for (uint8_t b : pkt)
+            (void)sysexTxFifo_.push(b);
+        PendingCmd d;
+        d.type = PendingCmd::Type::PanelButton;
+        d.a = 4;
+        d.b = 0;
+        d.flag = true;
+        d.delaySamples = static_cast<int>(currentSampleRate_ * 0.045);
+        enqueueCmd(d);
+        PendingCmd u = d;
+        u.flag = false;
+        u.delaySamples = static_cast<int>(currentSampleRate_ * 0.100);
+        enqueueCmd(u);
+        patchDirty_.store(false, std::memory_order_relaxed);
+        lastSession_.markDirty();
+        patchManager_.recordRecent(rec.uri);
+        return true;
+    }
     if (rec.bankId == "factory_voices") {
         selectVoiceByNumber(rec.slotIndex);
         patchManager_.recordRecent(rec.uri);
