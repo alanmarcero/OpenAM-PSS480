@@ -22,6 +22,7 @@ Thumbs.db
 *.IMG
 *.zip
 *.syx
+!presets/Alan_M_*.syx
 *.wav
 roms/
 samples/

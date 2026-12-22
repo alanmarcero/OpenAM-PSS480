@@ -1,0 +1,100 @@
+00 SY 01A 4-03 PWM
+01 PD 01A 4-02 PWM
+02 PLK 01A 4-01 Saw
+03 PLK 01A 4-06 Pls
+04 PLK 01A 4-07 Saw
+05 SY 01A 4-08 PWM
+06 SY 01A 5-01 Saw
+07 SY 01A 5-02 PWM
+08 LD 01A 5-03 Uni
+09 SY 01A 5-04 Saw
+10 LD 01A 5-06 Uni
+11 LD 01A 5-07 SwP
+12 SY 01A 5-08 PWM
+13 BA 01A 6-01 PWM
+14 PD 01A 6-02 PWM
+15 PD 01A 6-03 Saw
+16 PD 01A 7-02 PWM
+17 PD 01A 7-04 PWM
+18 PD 01A 7-06 PWM
+19 BA 01A 3-08 Uni
+20 PD 01A 7-07 Saw
+21 PD 01A 8-08 Saw
+22 BA Be A Freq
+23 BA Moog Res
+24 BA Zyzz
+25 LD Artificial
+26 LD Bacterium
+27 LD Beastly
+28 LD Brap
+29 LD Buzzsaw
+30 LD Cars
+31 LD Commodor64
+32 LD Fahtisaw
+33 LD FutureClub
+34 LD Gyruss
+35 LD KillrPulse
+36 LD KrappySpkr
+37 LD NoNoiseOsc
+38 LD Perfection
+39 LD TB303
+40 PLK AnalogSaw
+41 PLK TakenAway
+42 PLK Usurp
+43 PLK Wrath
+44 BA Bass Trap
+45 BA Can U Analog
+46 BA Deep Sub 1
+47 BA PerfectCentry
+48 LD Blue Bird
+49 LD Century Lead
+50 LD "Curtis Chip"
+51 LD Deadmau5
+52 LD HeartTouching
+53 LD Lovin' Feelin
+54 LD Open Saw
+55 LD Orkidea
+56 LD Softie
+57 LD That's Trance
+58 LD Trance Energy
+59 LD UnknownPlanet
+60 PD Analog Warmth
+61 PD Hope For Me
+62 PD Tape Saturatn
+63 PLK Also Detuned
+64 PLK ClassicDetun
+65 PLK Guitarish
+66 BA Bass 2
+67 BA Bass 5
+68 BA Bass 8
+69 BA Bass 10
+70 BA Bass 11
+71 BA Bass 16
+72 BA Bass 18
+73 BA Bass 20
+74 BA Bass 24
+75 LD Lead 3
+76 LD Lead 5
+77 LD Lead 13
+78 LD Lead 18
+79 LD Lead 23
+80 LD Lead 29
+81 LD Lead 30
+82 LD Lead 37
+83 PD Pad 8
+84 PD Pad 12
+85 PD Pad 14
+86 LD JP08 12 Syn
+87 LD JP08 13 Pls
+88 SY JP08 15 SwP
+89 LD JP08 18 Syn
+90 LD JP08 19 Syn
+91 LD JP08 22 2Sw
+92 LD JP08 24 2Sw
+93 LD JP08 25 Pls
+94 LD JP08 36 Sin
+95 PD JP08 40 2Sw
+96 PD JP08 45 Xmd
+97 PD JP08 51 Saw
+98 PD JP08 52 2Sw
+99 PD JP08 53 2Sw

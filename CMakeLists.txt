@@ -91,7 +91,9 @@ if(PSS480_BUILD_PLUGIN)
     juce_add_binary_data(OpenPSS480Data SOURCES
         fonts/ArchivoCondensed-Bold.ttf
         fonts/ArchivoSemiCondensed-Bold.ttf
-        fonts/Michroma-Regular.ttf)
+        fonts/Michroma-Regular.ttf
+        presets/Alan_M_PSS480_Bank_A.syx
+        presets/Alan_M_PSS480_Bank_A_names.txt)
 
     set(PSS480_PLUGIN_SOURCES
         src/PluginProcessor.cpp
