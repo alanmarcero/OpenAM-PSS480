@@ -10,10 +10,10 @@ struct QwertyNoteMap {
     int baseMidiNote;
 };
 
-constexpr QwertyNoteMap kQwertyMap[26] = {
+constexpr QwertyNoteMap kQwertyMap[25] = {
     { 'Z', 48 }, { 'S', 49 }, { 'X', 50 }, { 'D', 51 }, { 'C', 52 },
     { 'V', 53 }, { 'G', 54 }, { 'B', 55 }, { 'H', 56 }, { 'N', 57 },
-    { 'J', 58 }, { 'M', 59 }, { ',', 60 },
+    { 'J', 58 }, { 'M', 59 },
     { 'Q', 60 }, { '2', 61 }, { 'W', 62 }, { '3', 63 }, { 'E', 64 },
     { 'R', 65 }, { '5', 66 }, { 'T', 67 }, { '6', 68 }, { 'Y', 69 },
     { '7', 70 }, { 'U', 71 }, { 'I', 72 }
@@ -31,7 +31,7 @@ constexpr FmParamBtnDef kFmParamDefs[6] = {
     { "SPECTRUM", 5, 2 },
     { "WAVE/FB",  5, 4 },
     { "MODUL",    5, 5 },
-    { "LEVEL",    5, 6 }
+    { "LEVEL",    5, 3 }
 };
 
 } // namespace
@@ -318,7 +318,9 @@ void OpenPSS480AudioProcessorEditor::togglePatchBrowserOverlay() {
     cb.onLoadPatch = [this](const suite::PatchRecord& r) { processor_.loadPatchRecord(r); };
     cb.onAutoAudition = [this] { processor_.sendTestChord(); };
     cb.onSavePatch = [this](const juce::String& n, const juce::String&) {
-        processor_.saveCurrentPatchToUserBank(n, "user_default");
+        const auto bankId = patchBrowser_ ? patchBrowser_->selectedBankId() : juce::String();
+        processor_.saveCurrentPatchToUserBank(n, bankId.startsWith("user_") ? bankId : "user_default");
+        if (patchBrowser_) patchBrowser_->reload();
     };
     cb.onSavePatchAs = cb.onSavePatch;
     cb.onRevertPatch = [this] { processor_.revertToSavedPatch(); };
@@ -475,7 +477,9 @@ void OpenPSS480AudioProcessorEditor::timerCallback() {
     if (fmOverlay_) fmOverlay_->refreshFromTelemetry(t);
 
     if (suiteToolbar_) {
-        const juce::String vName = processor_.getProgramName(std::clamp(t.voiceNumber, 0, 99));
+        const juce::String vName = (t.voiceNumber >= 100 && t.voiceNumber <= 104)
+            ? ("User Bank " + juce::String(t.voiceNumber - 99))
+            : processor_.getProgramName(std::clamp(t.voiceNumber, 0, 99));
         suiteToolbar_->setPatchDisplay(vName.isNotEmpty() ? vName : "00 Synth Brass", processor_.isPatchDirty());
         suiteToolbar_->setUndoState(processor_.canUndo(), processor_.canRedo());
         suiteToolbar_->setAbState(processor_.abActiveSlot());
@@ -565,7 +569,7 @@ void OpenPSS480AudioProcessorEditor::filesDropped(const juce::StringArray& files
 }
 
 void OpenPSS480AudioProcessorEditor::releaseAllQwertyNotes() {
-    for (int i = 0; i < 26; ++i) {
+    for (int i = 0; i < 25; ++i) {
         if (qwertyKeyHeld_[i]) {
             const int note = kQwertyMap[i].baseMidiNote + qwertyOctaveOffset_ * 12;
             processor_.setKeyboardNote(note, false);
@@ -602,8 +606,13 @@ bool OpenPSS480AudioProcessorEditor::keyPressed(const juce::KeyPress& key) {
 
 bool OpenPSS480AudioProcessorEditor::keyStateChanged(bool /*isKeyDown*/) {
     if (!qwertyEnabled_) return false;
+    const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
+    if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) {
+        releaseAllQwertyNotes();
+        return false;
+    }
     bool handled = false;
-    for (int i = 0; i < 26; ++i) {
+    for (int i = 0; i < 25; ++i) {
         const bool downNow = juce::KeyPress::isKeyCurrentlyDown(kQwertyMap[i].keyCode);
         if (downNow != qwertyKeyHeld_[i]) {
             qwertyKeyHeld_[i] = downNow;

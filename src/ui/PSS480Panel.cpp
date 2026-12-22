@@ -894,35 +894,100 @@ void PSS480Panel::refreshTelemetry() {
         return;
     }
 
-    telemetry_ = processor_.getTelemetry();
+    const auto next = processor_.getTelemetry();
     ++animFrame_;
 
-    if (activeWheel_ != ActiveWheel::Pitch) {
-        pitchWheelUi_ = telemetry_.pitchWheel;
-    }
-    if (activeWheel_ != ActiveWheel::Mod) {
-        modWheelUi_ = telemetry_.modWheel;
-    }
+    const float nextPitch = (activeWheel_ != ActiveWheel::Pitch) ? next.pitchWheel : pitchWheelUi_;
+    const float nextMod = (activeWheel_ != ActiveWheel::Mod) ? next.modWheel : modWheelUi_;
+    float nextMeterL = std::max(next.meterL, smoothMeterL_ * 0.84f);
+    float nextMeterR = std::max(next.meterR, smoothMeterR_ * 0.84f);
+    if (nextMeterL < 0.001f) nextMeterL = 0.0f;
+    if (nextMeterR < 0.001f) nextMeterR = 0.0f;
 
-    smoothMeterL_ = std::max(telemetry_.meterL, smoothMeterL_ * 0.84f);
-    smoothMeterR_ = std::max(telemetry_.meterR, smoothMeterR_ * 0.84f);
-
+    bool drumChanged = false;
     for (int i = 0; i < 11; ++i) {
-        if ((telemetry_.activeDrumMask & (1u << i)) != 0) {
+        const float prev = drumGlow_[i];
+        if ((next.activeDrumMask & (1u << i)) != 0) {
             drumGlow_[i] = 1.0f;
+            if (std::abs(drumGlow_[i] - prev) > 0.005f) drumChanged = true;
             continue;
         }
         drumGlow_[i] *= 0.80f;
         if (drumGlow_[i] < 0.01f) drumGlow_[i] = 0.0f;
+        if (std::abs(drumGlow_[i] - prev) > 0.005f)
+            drumChanged = true;
     }
 
-    if (storeArmed_ && --storeArmTicks_ <= 0) {
-        storeArmed_ = false;
+    bool uiAnimChanged = false;
+    if (storeArmed_) {
+        if (--storeArmTicks_ <= 0)
+            storeArmed_ = false;
+        uiAnimChanged = true;
     }
     if (toastTicks_ > 0) {
         --toastTicks_;
+        if (toastTicks_ <= 20)
+            uiAnimChanged = true;
     }
-    repaint();
+
+    const bool hasAudioNow = next.activeFmVoices > 0
+                          || next.activeDrumMask != 0
+                          || nextMeterL > 0.002f
+                          || nextMeterR > 0.002f;
+    const bool meterChanged = std::abs(nextMeterL - smoothMeterL_) > 0.004f
+                           || std::abs(nextMeterR - smoothMeterR_) > 0.004f
+                           || (nextMeterL == 0.0f && smoothMeterL_ != 0.0f)
+                           || (nextMeterR == 0.0f && smoothMeterR_ != 0.0f);
+
+    bool mixerCcChanged = false;
+    auto syncSliderCc = [&](juce::Slider& sl, const char* id) {
+        if (sl.isMouseButtonDown()) return;
+        const float eff = processor_.midiCc().valueFor(id);
+        if (std::abs(static_cast<float>(sl.getValue()) - eff) > 0.002f) {
+            sl.setValue(eff, juce::dontSendNotification);
+            mixerCcChanged = true;
+        }
+    };
+    syncSliderCc(masterSlider_, "masterGain");
+    syncSliderCc(fmSlider_, "fmMix");
+    syncSliderCc(drumSlider_, "drumMix");
+    const bool effLpf = processor_.midiCc().valueFor("analogFilter") >= 0.5f;
+    if (!lpfSwitch_.isMouseButtonDown() && lpfSwitch_.getToggleState() != effLpf) {
+        lpfSwitch_.setToggleState(effLpf, juce::dontSendNotification);
+        mixerCcChanged = true;
+    }
+
+    const bool changed = !hasPaintedTelemetry_
+                      || mixerCcChanged
+                      || uiAnimChanged
+                      || drumChanged
+                      || meterChanged
+                      || hasAudioNow
+                      || prevHadAudio_
+                      || next.pgmLoaded != telemetry_.pgmLoaded
+                      || next.waveLoaded != telemetry_.waveLoaded
+                      || next.latches != telemetry_.latches
+                      || next.voiceNumber != telemetry_.voiceNumber
+                      || next.rhythmNumber != telemetry_.rhythmNumber
+                      || next.tempoBpm != telemetry_.tempoBpm
+                      || next.synthParam != telemetry_.synthParam
+                      || next.rhythmPlaying != telemetry_.rhythmPlaying
+                      || next.stereoSymphonic != telemetry_.stereoSymphonic
+                      || next.activeFmVoices != telemetry_.activeFmVoices
+                      || next.activeKeys != telemetry_.activeKeys
+                      || std::abs(nextPitch - pitchWheelUi_) > 0.002f
+                      || std::abs(nextMod - modWheelUi_) > 0.002f;
+
+    telemetry_ = next;
+    pitchWheelUi_ = nextPitch;
+    modWheelUi_ = nextMod;
+    smoothMeterL_ = nextMeterL;
+    smoothMeterR_ = nextMeterR;
+    prevHadAudio_ = hasAudioNow;
+    hasPaintedTelemetry_ = true;
+
+    if (changed)
+        repaint();
 }
 
 void PSS480Panel::showStatusToast(const juce::String& message, bool isError) {
@@ -1533,9 +1598,9 @@ void PSS480Panel::drawMixerReadouts(juce::Graphics& g) const {
         g.drawText(juce::String(pct) + "%", x + 70, y, 36, 11, juce::Justification::centredRight);
     };
 
-    const float masterVal = processor_.apvts.getRawParameterValue("masterGain")->load();
-    const float fmVal = processor_.apvts.getRawParameterValue("fmMix")->load();
-    const float drumVal = processor_.apvts.getRawParameterValue("drumMix")->load();
+    const float masterVal = processor_.midiCc().valueFor("masterGain");
+    const float fmVal = processor_.midiCc().valueFor("fmMix");
+    const float drumVal = processor_.midiCc().valueFor("drumMix");
 
     drawPair(142, 429, "MASTER VOL", masterVal, kPssCoral);
     drawPair(26,  469, "FM LEVEL",   fmVal,     kPssMint);

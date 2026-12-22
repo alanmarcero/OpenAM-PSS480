@@ -167,6 +167,8 @@ private:
     float smoothMeterL_ = 0.0f;
     float smoothMeterR_ = 0.0f;
     int animFrame_ = 0;
+    bool hasPaintedTelemetry_ = false;
+    bool prevHadAudio_ = false;
 
     // APVTS authentic horizontal slide controls (declared before attachments)
     struct ControlMouseListener final : public juce::MouseListener {
