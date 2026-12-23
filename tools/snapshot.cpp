@@ -890,6 +890,9 @@ int validateVst3Bundle(const juce::String& vst3Path) {
 } // namespace
 
 int main(int argc, char** argv) {
+#if JUCE_LINUX
+    juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* { return nullptr; };
+#endif
     juce::ScopedJuceInitialiser_GUI gui;
 
     if (argc >= 3 && juce::String(argv[1]) == "--validate-vst3") {

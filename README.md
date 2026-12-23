@@ -1,6 +1,6 @@
 # OpenAM-PSS480
 
-Hardware-level emulator of the 1988 Yamaha PortaSound PSS-480 and PSS-580 Music Station, packaged as a VST3, AU, LV2, and Standalone instrument plugin with JUCE 8. It runs the original 256 KB 65C02 firmware ROM (`XE418C00`) and 128 KB RYP-7 percussion wave ROM (`XE402A0`) on a cycle-stepped hardware motherboard combining the Yamaha YM3420 ("OPU") 65C02 + 2-op FM tone generator, YM3419 ("RYP7") PCM drum rompler, external gate array (`IC5`), and Stereo Symphonic BBD chorus.
+Hardware-level emulator of the 1988 Yamaha PortaSound PSS-480 and PSS-580 Music Station, packaged as a VST3, AU, CLAP, LV2, and Standalone instrument plugin with JUCE 8. It runs the original 256 KB 65C02 firmware ROM (`XE418C00`) and 128 KB RYP-7 percussion wave ROM (`XE402A0`) on a cycle-stepped hardware motherboard combining the Yamaha YM3420 ("OPU") 65C02 + 2-op FM tone generator, YM3419 ("RYP7") PCM drum rompler, external gate array (`IC5`), and Stereo Symphonic BBD chorus.
 
 Unofficial preservation project: not made, endorsed, or supported by Yamaha Corporation.
 
@@ -25,6 +25,10 @@ On startup, OpenAM-PSS480 automatically searches:
 3. The plugin/executable directory
 
 You can also click **LOAD ROM** in the top bar or drag and drop a `.zip`, `.bin`, or `.syx` file directly onto the plugin window.
+
+## Bundled patch banks
+
+OpenAM-PSS480 ships with **`Alan M Bank A`** (`presets/Alan_M_PSS480_Bank_A.syx`, 100 2-operator FM voices translated from Alan Marcero's SH-01A, Slim Phatty, Prophet '08, NL2X, and JP-08 banks) loaded as the default bank on startup, while keeping all 100 factory voices selectable in the Patch Browser alongside external `.syx`, `.mid`, and `.zip` banks.
 
 ## Emulated hardware architecture
 
