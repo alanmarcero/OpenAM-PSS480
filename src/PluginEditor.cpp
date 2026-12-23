@@ -248,6 +248,7 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
 
 OpenPSS480AudioProcessorEditor::~OpenPSS480AudioProcessorEditor() {
     stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();
     releaseAllQwertyNotes();
     fileChooser_.reset();
     fmOverlay_.reset();
