@@ -1,3 +1,4 @@
+#include <cstddef>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "BinaryData.h"

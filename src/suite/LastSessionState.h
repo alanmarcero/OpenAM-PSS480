@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #pragma once
+#include <cstddef>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>

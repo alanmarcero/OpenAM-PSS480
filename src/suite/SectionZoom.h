@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #pragma once
+#include <cstddef>
 /* The section zoom (the desktop plugin's window only, not the MPC's): a click on a section's name, or on the little
  * magnifier beside it, shows that section as large as the window allows, sharp and fully playable. The X, ESC, a click
  * beside the section or on its name again brings the whole panel back.

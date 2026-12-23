@@ -1,3 +1,4 @@
+#include <cstddef>
 #include "PluginEditor.h"
 #include "hw/PSS480Catalog.h"
 #include <algorithm>
