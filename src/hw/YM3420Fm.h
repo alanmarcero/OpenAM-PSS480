@@ -131,7 +131,7 @@ private:
     void stepLfo();
     void stepEnvelopes();
     void stepOpEnvelope(Operator& op, uint8_t keyCode);
-    int16_t evalOperator(const Operator& op, uint32_t phase10, uint16_t amsAtten) const;
+    int32_t evalOperator(const Operator& op, uint32_t phase10, uint16_t amsAtten) const;
     uint32_t calcPhaseInc(const Voice& v, const Operator& op) const;
     void setOperatorKeyOn(Operator& op, bool on, uint8_t keyCode);
 };
