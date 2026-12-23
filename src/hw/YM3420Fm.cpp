@@ -13,7 +13,7 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// Yamaha OPM/OPN/OPL EG counter increment patterns (8 steps per rate group, 4 sub-rates).
+// OPM/OPN/OPL EG counter increment patterns (8 steps per rate group, 4 sub-rates).
 constexpr uint8_t kEgIncTable[19][8] = {
     {0, 1, 0, 1, 0, 1, 0, 1}, // 0
     {0, 1, 0, 1, 1, 1, 0, 1}, // 1
@@ -36,7 +36,7 @@ constexpr uint8_t kEgIncTable[19][8] = {
     {0, 0, 0, 0, 0, 0, 0, 0}  // 18
 };
 
-// Standard Yamaha OPM/OPN detune table (indexed by [mag 0..3][kc 0..31], extended gently for mag 4..7)
+// Standard OPM/OPN detune table (indexed by [mag 0..3][kc 0..31], extended gently for mag 4..7)
 constexpr uint8_t kDetuneBase[4][32] = {
     { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 8, 8, 8, 8 },
@@ -69,7 +69,7 @@ inline uint8_t egRateStep(uint8_t rate6, uint32_t egCounter) {
     return kEgIncTable[row][(egCounter >> shift) & 7];
 }
 
-// PMS scale (in 1/1024ths of fnum at max PMD=127, matching Yamaha OPM vibrato depth)
+// PMS scale (in 1/1024ths of fnum at max PMD=127, matching OPM vibrato depth)
 constexpr uint16_t kPmsDepth[8] = { 0, 5, 10, 20, 40, 80, 160, 320 };
 
 // AMS shift (right-shift on LFO AM value 0..127 -> 0, 23.9, 47.8, 95.6 dB scaled to 10-bit EG)
@@ -86,7 +86,7 @@ void YM3420Fm::initTables() {
             const double logVal = -std::log2(s) * 256.0;
             sLogSinTable[i] = static_cast<uint16_t>(std::lround(logVal));
 
-            // Exact Yamaha exponential table: round(2^(-(i + 1) / 256) * 2048) -> [1024..2042]
+            // Exact exponential table: round(2^(-(i + 1) / 256) * 2048) -> [1024..2042]
             const double expVal = std::pow(2.0, -static_cast<double>(i + 1) / 256.0) * 2048.0;
             sExpTable[i] = static_cast<uint16_t>(std::lround(expVal));
         }
@@ -335,7 +335,7 @@ void YM3420Fm::stepTimers() {
 }
 
 void YM3420Fm::stepLfo() {
-    // Yamaha OPM-like LFO frequency divider for bits 5:0 (0x2E ≈ 4.92 Hz, 0x31 ≈ 5.57 Hz @ 57,291.67 Hz).
+    // OPM-like LFO frequency divider for bits 5:0 (0x2E ≈ 4.92 Hz, 0x31 ≈ 5.57 Hz @ 57,291.67 Hz).
     // Bits 7:6 await hardware measurement; use bounded multipliers (matching OpenAM-PSS680) instead of exp > 3.
     const uint32_t mant = 16u + (lfoFreq_ & 0x0Fu);
     const uint32_t exp  = (lfoFreq_ >> 4) & 0x03u;
@@ -564,7 +564,7 @@ int16_t YM3420Fm::evalOperator(const Operator& op, uint32_t phase10, uint16_t am
 
     const uint32_t shift = totalAtten >> 8;
     const uint32_t frac  = totalAtten & 0xFFu;
-    // Authentic Yamaha OPM/OPN/OPU 13-bit signed operator output: sExpTable (1024..2048) << 1 -> peak ±4096
+    // Authentic OPM/OPN/OPU 13-bit signed operator output: sExpTable (1024..2048) << 1 -> peak ±4096
     // Gives exact 4*pi max FM modulation index (modOut >> 1 = ±2048 in 10-bit phase space)
     int32_t mag = static_cast<int32_t>((static_cast<uint32_t>(sExpTable[frac]) << 1) >> shift);
     return static_cast<int16_t>(negHalf ? -mag : mag);
@@ -607,7 +607,7 @@ void YM3420Fm::stepSample(float& outL, float& outR) {
             amBase = static_cast<uint16_t>(((lfoAmVal_ * lfoAmd_) >> 8) >> kAmsShift[v.ams]);
         }
 
-        // Modulator feedback phase offset (10-bit phase space, authentic Yamaha OPM shift: 9 - fb)
+        // Modulator feedback phase offset (10-bit phase space, authentic OPM shift: 9 - fb)
         int32_t fbMod = 0;
         if (v.fb > 0) {
             fbMod = (static_cast<int32_t>(mod.fb[0]) + static_cast<int32_t>(mod.fb[1])) >> (9 - v.fb);
@@ -618,7 +618,7 @@ void YM3420Fm::stepSample(float& outL, float& outR) {
         mod.fb[1] = mod.fb[0];
         mod.fb[0] = modOut;
 
-        // Carrier modulated by Modulator output (authentic Yamaha OPM/OPN 4*pi max modulation index)
+        // Carrier modulated by Modulator output (authentic OPM/OPN 4*pi max modulation index)
         const uint32_t carPhase10 = static_cast<uint32_t>((static_cast<int32_t>(car.phase >> 13) + (modOut >> 1)) & 0x3FF);
         const int16_t carOut = evalOperator(car, carPhase10, car.ame ? amBase : 0);
 

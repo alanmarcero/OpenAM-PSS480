@@ -2,7 +2,7 @@
 
 namespace pss480 {
 
-// Official Yamaha PSS-480 / PSS-580 100 Factory FM Voices (00..99)
+// Official PSS-480 / PSS-580 100 Factory FM Voices (00..99)
 inline constexpr const char* kVoiceNames[100] = {
     "Synth Brass",       "Jazz Organ",        "Pipe Organ 1",      "Piano 1",           "Harpsichord 1",
     "Electric Piano 1",  "Celesta",           "Vibraphone",        "Marimba 1",         "Steel Drum 1",
@@ -26,7 +26,7 @@ inline constexpr const char* kVoiceNames[100] = {
     "Pulsation",         "Cyber Sound",       "Sci-Fi",            "Noise",             "Sound Effect"
 };
 
-// Official Yamaha PSS-480 Rhythm Styles (00..99)
+// Official PSS-480 Rhythm Styles (00..99)
 inline constexpr const char* kRhythmNames[100] = {
     "Rhythm & Blues 1", "Rhythm & Blues 2", "Slow Blues",       "8 Beat 1",         "8 Beat 2",
     "8 Beat 3",         "8 Beat 4",         "8 Beat 5",         "8 Beat 6",         "8 Beat Pop",

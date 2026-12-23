@@ -21,7 +21,7 @@
 20 PD 01A 7-07 Saw
 21 PD 01A 8-08 Saw
 22 BA Be A Freq
-23 BA Moog Res
+23 BA Ladder Res
 24 BA Zyzz
 25 LD Artificial
 26 LD Bacterium

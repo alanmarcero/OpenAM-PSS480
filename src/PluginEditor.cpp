@@ -409,7 +409,7 @@ void OpenPSS480AudioProcessorEditor::toggleExtendedSettingsOverlay() {
     auto romInfo = processor_.buildHardwareRomInfo();
     romInfo.onBrowseRom = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Select Yamaha PSS-480 / PSS-580 ROM (.zip, .bin, .rom) or SysEx (.syx)",
+            "Select PSS-480 / PSS-580 ROM (.zip, .bin, .rom) or SysEx (.syx)",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.zip;*.bin;*.rom;*.syx");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
@@ -504,7 +504,7 @@ void OpenPSS480AudioProcessorEditor::paintOverChildren(juce::Graphics& g) {
 
     g.setFont(juce::Font(juce::FontOptions(22.0f).withStyle("Bold")));
     g.setColour(juce::Colours::white);
-    g.drawText("DROP YAMAHA PSS-480 / PSS-580 ROM (.ZIP / .BIN) OR SYSEX (.SYX)",
+    g.drawText("DROP PSS-480 / PSS-580 ROM (.ZIP / .BIN) OR SYSEX (.SYX)",
                b.toNearestInt(), juce::Justification::centred);
 }
 

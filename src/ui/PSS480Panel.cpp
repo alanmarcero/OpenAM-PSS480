@@ -9,7 +9,7 @@ namespace pss480ui {
 
 namespace {
 
-// Authentic 1988 Yamaha PortaSound PSS-480 "Music Station" Hardware Palette
+// Authentic 1988 PSS-480 "Music Station" Hardware Palette
 const juce::Colour kAbsTop          (0xFF2B2E32);
 const juce::Colour kAbsMid          (0xFF212427);
 const juce::Colour kAbsBot          (0xFF181A1D);
@@ -274,7 +274,7 @@ void PSS480Panel::HardwareSliderLookAndFeel::drawLinearSlider(
     const float trackW = r.getWidth() - 20.0f;
     const auto accent = slider.findColour(juce::Slider::thumbColourId);
 
-    // Authentic 1988 Yamaha PortaSound MIN 1 2 3 4 MAX printed scale above the horizontal slide slot
+    // Authentic 1988 PSS-480 MIN 1 2 3 4 MAX printed scale above the horizontal slide slot
     static constexpr const char* kScaleLabels[6] = { "MIN", "1", "2", "3", "4", "MAX" };
     const juce::Font scaleFont = condensedFace_
                                      ? juce::Font(juce::FontOptions(condensedFace_).withHeight(7.0f))
@@ -569,7 +569,7 @@ void PSS480Panel::buildChassisCache() {
     g.setColour(kPssMint.withAlpha(0.88f));
     g.drawText("2-OP FM / 5 USER BANKS", 430, 260, 140, 12, juce::Justification::centredRight);
 
-    // Signature 1988 Yamaha PortaSound color-coded silkscreen section rules
+    // Signature 1988 PSS-480 color-coded silkscreen section rules
     drawSectionRule(g, 236.0f, 274.5f, 334.0f, kPssMint);
     drawSectionRule(g, 582.0f, 274.5f, 122.0f, kSilkSilver);
     drawSectionRule(g, 716.0f, 274.5f, 152.0f, kPssGold);
@@ -620,7 +620,7 @@ void PSS480Panel::buildChassisCache() {
     g.setColour(juce::Colours::white.withAlpha(0.06f));
     g.fillRect(0.0f, 514.5f, static_cast<float>(kLogicalW), 1.0f);
 
-    // 8. Static Left Cheek Wheel Bay Frame & Yamaha Silkscreen Calibration Graphics
+    // 8. Static Left Cheek Wheel Bay Frame & Silkscreen Calibration Graphics
     g.setColour(juce::Colour(0xFF0B0D0F));
     g.fillRoundedRectangle(kWheelBayRect.translated(0.0f, 1.2f), 5.0f);
     g.setColour(juce::Colour(0xFF171A1D));
@@ -1358,7 +1358,7 @@ void PSS480Panel::handleButtonUp(int idx) {
 
 void PSS480Panel::openVoiceCatalogMenu() {
     juce::PopupMenu menu;
-    menu.addSectionHeader("YAMAHA PSS-480 - 100 FACTORY FM VOICES");
+    menu.addSectionHeader("PSS-480 - 100 FACTORY FM VOICES");
 
     for (int grp = 0; grp < 10; ++grp) {
         juce::PopupMenu sub;
@@ -1383,7 +1383,7 @@ void PSS480Panel::openVoiceCatalogMenu() {
         safeThis->popupMenuOpen_ = false;
         if (choice == 0) return;
         if (!safeThis->telemetry_.pgmLoaded) {
-            safeThis->showStatusToast("Load a Yamaha PSS-480 / PSS-580 ROM first", true);
+            safeThis->showStatusToast("Load a PSS-480 / PSS-580 ROM first", true);
             return;
         }
         if (choice >= 1 && choice <= 100) {
@@ -1405,7 +1405,7 @@ void PSS480Panel::openVoiceCatalogMenu() {
 
 void PSS480Panel::openRhythmCatalogMenu() {
     juce::PopupMenu menu;
-    menu.addSectionHeader("YAMAHA PSS-480 - 100 RHYTHM STYLES");
+    menu.addSectionHeader("PSS-480 - 100 RHYTHM STYLES");
 
     for (int grp = 0; grp < 10; ++grp) {
         juce::PopupMenu sub;
@@ -1424,7 +1424,7 @@ void PSS480Panel::openRhythmCatalogMenu() {
         safeThis->popupMenuOpen_ = false;
         if (choice == 0) return;
         if (!safeThis->telemetry_.pgmLoaded) {
-            safeThis->showStatusToast("Load a Yamaha PSS-480 / PSS-580 ROM first", true);
+            safeThis->showStatusToast("Load a PSS-480 / PSS-580 ROM first", true);
             return;
         }
         if (choice >= 1 && choice <= 100) {
@@ -1440,7 +1440,7 @@ void PSS480Panel::openRomChooser() {
     const auto downloads = home.getChildFile("Downloads");
     const auto startDir = downloads.isDirectory() ? downloads : home;
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Select Yamaha PSS-480 / PSS-580 ROM (.zip / .bin) or SysEx (.syx)",
+        "Select PSS-480 / PSS-580 ROM (.zip / .bin) or SysEx (.syx)",
         startDir,
         "*.zip;*.bin;*.rom;*.syx");
 
@@ -1716,7 +1716,7 @@ void PSS480Panel::drawDisplayBay(juce::Graphics& g) const {
 
         g.setFont(makeSemiFont(13.5f));
         g.setColour(kSilkWhite);
-        g.drawText("OpenAM   PortaSound   PSS-480", 528, 73, 264, 14, juce::Justification::centred);
+        g.drawText("OPENAM   PSS-480", 528, 73, 264, 14, juce::Justification::centred);
 
         g.setFont(makeCondensedFont(8.2f));
         g.setColour(kSilkMuted);
@@ -1923,7 +1923,7 @@ void PSS480Panel::drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) c
     const juce::Rectangle<float> modBox(r.getX() + 7.0f, r.getY() + 27.0f, 122.0f, 59.0f);
     const juce::Rectangle<float> carBox(r.getRight() - 129.0f, r.getY() + 27.0f, 122.0f, 59.0f);
 
-    // Authentic 1988 Yamaha 2-op FM self-feedback loop path above OP1 MOD (intensity reflects feedback 0..7)
+    // Authentic 1988 2-op FM self-feedback loop path above OP1 MOD (intensity reflects feedback 0..7)
     {
         const float fbAlpha = 0.25f + (static_cast<float>(fv.feedback) / 7.0f) * 0.68f;
         const float loopTop = r.getY() + 19.5f;
@@ -2216,7 +2216,7 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
     g.setColour(juce::Colour(0xFF090B0D));
     g.fillRoundedRectangle(baseCap.expanded(1.2f).translated(0.0f, 1.2f), corner + 0.8f);
 
-    // Molded plastic keycap colors (faithful 1988 Yamaha PSS-480 pigments)
+    // Molded plastic keycap colors (faithful 1988 PSS-480 pigments)
     juce::Colour topCol(0xFF3E434A);
     juce::Colour botCol(0xFF262A2F);
     juce::Colour textCol = kSilkWhite;
@@ -2293,7 +2293,7 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
     g.drawHorizontalLine(static_cast<int>(r.getBottom() - 1.0f), r.getX() + 2.5f, r.getRight() - 2.5f);
 
     if (b.labelAboveCap || b.blankCap) {
-        // Subtle tactile concave center groove across molded Yamaha bar cap
+        // Subtle tactile concave center groove across molded bar cap
         const auto dish = r.reduced(3.0f, 3.0f);
         g.setColour(juce::Colours::black.withAlpha(0.11f));
         g.fillRoundedRectangle(dish, 1.5f);
@@ -2303,7 +2303,7 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
     }
 
     if (isKeypad) {
-        // Signature 1988 Yamaha PortaSound warm-gold accent strip along top chamfer of 0..9 keycaps
+        // Signature 1988 PSS-480 warm-gold accent strip along top chamfer of 0..9 keycaps
         g.setColour(kPssGold.withAlpha(hovered ? 0.96f : 0.78f));
         g.fillRoundedRectangle(r.getX() + 5.0f, r.getY() + 3.5f, r.getWidth() - 10.0f, 2.2f, 1.0f);
         g.setColour(hovered ? kPssGold.withAlpha(0.95f) : borderCol.withAlpha(0.80f));
@@ -2391,7 +2391,7 @@ void PSS480Panel::drawPitchModWheels(juce::Graphics& g) const {
     drawSingleWheel(g, modWheelRect_, modWheelUi_, false,
                     hoveredWheel_ == ActiveWheel::Mod, activeWheel_ == ActiveWheel::Mod, kPssMint);
 
-    // Live-illuminated 1988 Yamaha tapered modulation depth ramp beside the MOD wheel
+    // Live-illuminated 1988 tapered modulation depth ramp beside the MOD wheel
     const float rampTop = 551.0f;
     const float rampBot = 675.0f;
     juce::Path modRamp;
@@ -2475,7 +2475,7 @@ void PSS480Panel::drawSingleWheel(juce::Graphics& g, juce::Rectangle<float> r, f
     g.saveState();
     g.reduceClipRegion(drum.toNearestInt());
 
-    // True 3D cosine-foreshortened serration ridges around the rotating Yamaha wheel drum
+    // True 3D cosine-foreshortened serration ridges around the rotating wheel drum
     constexpr float kStepRad = 0.095f;
     const float phaseOffset = std::fmod(wheelAngle, kStepRad);
     for (float theta = -1.25f + phaseOffset; theta <= 1.25f; theta += kStepRad) {

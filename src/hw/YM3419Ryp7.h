@@ -7,7 +7,7 @@
 
 namespace pss480 {
 
-// Hardware-level Yamaha YM3419 ("RYP7") PCM Drum Rompler ($1000-$1002)
+// Hardware-level YM3419 ("RYP7") PCM Drum Rompler ($1000-$1002)
 // driving the external 128 KB XE402A0 Wave ROM (12-bit packed + 8-bit linear PCM).
 class YM3419Ryp7 {
 public:

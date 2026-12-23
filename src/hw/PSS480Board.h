@@ -13,7 +13,7 @@
 
 namespace pss480 {
 
-// Full hardware-level Yamaha PSS-480 / PSS-580 motherboard emulator:
+// Full hardware-level PSS-480 / PSS-580 motherboard emulator:
 // - YM3420 ("OPU"): 65C02 CPU + 12-voice 2-op FM + 4 hardware timers + MIDI UART + GPIO
 // - YM3419 ("RYP7"): 8-channel PCM Drum Rompler + 128 KB XE402A0 Wave ROM
 // - External Gate Array ($1800-$1813): 16-bank ROM switcher, 10x8 Panel Button Matrix,
