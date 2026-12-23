@@ -410,7 +410,8 @@ int runUiAndWheelSelfTests() {
         ed->focusLost(juce::Component::focusChangedByMouseClick);
         ed->panel().mouseDown(makeMouseEvent(ed->panel(), { 580.0f, 18.0f })); // VOICES async PopupMenu
         ed.reset();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        // Wait past JUCE's ~150 ms PopupMenu::Window fade-out timer before asserting activeMenuWindows is empty.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(450);
         if (juce::PopupMenu::dismissAllActiveMenus()) {
             std::printf("UI TEST FAIL: destroying editor left an orphaned async PopupMenu alive\n");
             return 1;
