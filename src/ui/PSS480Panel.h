@@ -55,12 +55,12 @@ private:
 
     enum class CapStyle {
         HeaderDark,     // Slim top VSTi utility button
-        DarkBar,        // Matte charcoal 1988 Yamaha micro-bar keycap (Synth, Param, MIDI)
-        KeypadDark,     // Sculpted 1988 Yamaha dark numeric keycap with warm-gold top accent strip
-        LightGrey,      // Iconic cool light-grey Yamaha rectangular cap (Auto Accomp, Sync, Banks, Value)
+        DarkBar,        // Matte charcoal 1988 PSS-480 micro-bar keycap (Synth, Param, MIDI)
+        KeypadDark,     // Sculpted 1988 PSS-480 dark numeric keycap with warm-gold top accent strip
+        LightGrey,      // Iconic cool light-grey rectangular cap (Auto Accomp, Sync, Banks, Value)
         CoralRed,       // Iconic coral-magenta cap (START/STOP, STORE)
         WarmGold,       // Iconic golden-yellow cap (INTRO/FILL/ENDING, DEMO, STYLE)
-        MintTeal,       // Iconic Yamaha mint-teal cap (VOICE, ACCOMP)
+        MintTeal,       // Iconic mint-teal cap (VOICE, ACCOMP)
         EffectSwitch    // Sleek dark switch paired with side red jewel LED
     };
 
@@ -76,7 +76,7 @@ private:
 
     struct TactileButton {
         juce::Rectangle<float> bounds;   // Full clickable hit target (includes silkscreen label + cap)
-        juce::Rectangle<float> capRect;  // Molded physical Yamaha keycap rect (empty => uses bounds)
+        juce::Rectangle<float> capRect;  // Molded physical keycap rect (empty => uses bounds)
         juce::String label;
         juce::String subLabel;
         ButtonKind kind = ButtonKind::PanelMatrix;

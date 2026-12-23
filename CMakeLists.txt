@@ -1,4 +1,4 @@
-# OpenAM-PSS480 — Hardware-Level Yamaha PSS-480 / PSS-580 Emulator (VST3 / AU / LV2 / CLAP / Standalone)
+# OpenAM-PSS480 — Hardware-Level PSS-480 / PSS-580 Emulator (VST3 / AU / LV2 / CLAP / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)

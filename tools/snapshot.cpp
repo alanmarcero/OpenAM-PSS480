@@ -208,6 +208,7 @@ int runUiAndWheelSelfTests() {
     }
 
     proc.setPitchWheel(2.5f);
+    emptyMidi.clear();
     proc.processBlock(buf, emptyMidi);
     t = proc.getTelemetry();
     if (std::fabs(t.pitchWheel - 1.0f) > 1e-4f || t.pitchWheelAdc != 0x7F) {
@@ -218,6 +219,7 @@ int runUiAndWheelSelfTests() {
 
     proc.setPitchWheel(0.0f);
     proc.setModWheel(-0.5f);
+    emptyMidi.clear();
     proc.processBlock(buf, emptyMidi);
     t = proc.getTelemetry();
     if (std::fabs(t.pitchWheel) > 1e-4f || std::fabs(t.modWheel) > 1e-4f || t.pitchWheelAdc != 0x40) {
@@ -959,7 +961,7 @@ int main(int argc, char** argv) {
     proc.prepareToPlay(48000.0, 512);
 
     if (!proc.hasProgramRom()) {
-        std::printf("ERROR: No Yamaha PSS-480 ROM auto-discovered for screenshots! (Pass --demo-ui for ROM-less UI preview render)\n");
+        std::printf("ERROR: No PSS-480 ROM auto-discovered for screenshots! (Pass --demo-ui for ROM-less UI preview render)\n");
         return 1;
     }
 

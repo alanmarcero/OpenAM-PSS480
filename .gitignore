@@ -13,7 +13,7 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
-# Never commit proprietary Yamaha ROM, wave, or audio dumps
+# Never commit proprietary ROM, wave, or audio dumps
 *.bin
 *.BIN
 *.rom

@@ -380,7 +380,7 @@ bool OpenPSS480AudioProcessor::loadSysExFile(const juce::File& file, juce::Strin
 }
 
 bool OpenPSS480AudioProcessor::exportVoiceSysex(const juce::File& file) {
-    // Export Yamaha PSS-480/580 VM (Voice Memory) Bulk Dump format:
+    // Export PSS-480/580 VM (Voice Memory) Bulk Dump format:
     // F0 43 76 00 <33 bytes voice data from SRAM> <checksum> F7 (39 bytes)
     std::lock_guard<std::mutex> lock(boardMutex_);
     std::array<uint8_t, 39> syx{};
@@ -463,7 +463,7 @@ suite::HardwareRomInfo OpenPSS480AudioProcessor::buildHardwareRomInfo() const {
     std::lock_guard<std::mutex> lock(boardMutex_);
     suite::HardwareRomInfo info;
     info.isHardwareEmulator = true;
-    info.expectedFiles = "Yamaha PSS-480/580: 256 KB Program ROM (XE418C00) + 128 KB RYP7 Wave ROM (XE402A0) or .zip";
+    info.expectedFiles = "PSS-480/580: 256 KB Program ROM (XE418C00) + 128 KB RYP7 Wave ROM (XE402A0) or .zip";
     info.loadedPath = pgmPath_.isNotEmpty() ? pgmPath_ : wavePath_;
     info.sha256 = juce::String(pgmSha256_);
     info.crc32Hex = pgmLoaded_.load(std::memory_order_relaxed) ? juce::String::formatted("0x%08X", pgmCrc32_) : "";
@@ -1326,7 +1326,7 @@ void OpenPSS480AudioProcessor::rebuildPatchManagerBanks() {
         banks.push_back(std::move(b));
     }
 
-    // 2. Factory ROM Bank (100 Yamaha PSS-480 Voices 00..99)
+    // 2. Factory ROM Bank (100 PSS-480 Voices 00..99)
     {
         suite::BankRecord b;
         b.id = "factory_voices";
@@ -1729,7 +1729,7 @@ juce::File OpenPSS480AudioProcessor::renderSeqMidiClip() {
     seq.addEvent(juce::MidiMessage::tempoMetaEvent(60000000 / bpm), 0.0);
     seq.addEvent(juce::MidiMessage::programChange(1, std::clamp(t.voiceNumber, 0, 99)), 0.0);
 
-    // 2-bar PortaSound groove: FM synth chord + bassline (Ch 1) + RYP7 drum rhythm (Ch 10)
+    // 2-bar PSS-480 groove: FM synth chord + bassline (Ch 1) + RYP7 drum rhythm (Ch 10)
     const int chords[2][4] = { { 48, 60, 64, 67 }, { 43, 59, 62, 67 } };
     for (int bar = 0; bar < 2; ++bar) {
         const double barStart = bar * 4.0 * tpq;

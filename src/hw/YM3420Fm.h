@@ -5,7 +5,7 @@
 
 namespace pss480 {
 
-// Hardware-level Yamaha YM3420 ("OPU") 12-Voice, 2-Operator FM Tone Generator
+// Hardware-level YM3420 ("OPU") 12-Voice, 2-Operator FM Tone Generator
 // and 4-channel programmable hardware timer subsystem ($0200-$02FF).
 class YM3420Fm {
 public:
@@ -122,7 +122,7 @@ private:
     uint64_t totalRegWrites_ = 0;
     uint64_t totalKeyOns_ = 0;
 
-    // Yamaha authentic lookup tables
+    // Authentic YM3420 lookup tables
     static uint16_t sLogSinTable[256];
     static uint16_t sExpTable[256];
     static void initTables();

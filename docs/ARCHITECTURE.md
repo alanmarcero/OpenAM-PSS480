@@ -1,6 +1,6 @@
-# Yamaha PSS-480 / PSS-580 Hardware Architecture
+# PSS-480 / PSS-580 Hardware Architecture
 
-`OpenPSS480` is a cycle-stepped, hardware-level motherboard emulator of the 1988 **Yamaha PortaSound PSS-480 / PSS-580** ("Music Station"), executing the unmodified 256 KB 65C02 firmware ROM (`XE418C00`) and decoding the raw 128 KB RYP-7 percussion wave ROM (`XE402A0`) directly in C++17.
+`OpenPSS480` is a cycle-stepped, hardware-level motherboard emulator of the 1988 **PSS-480 / PSS-580** ("Music Station"), executing the unmodified 256 KB 65C02 firmware ROM (`XE418C00`) and decoding the raw 128 KB RYP-7 percussion wave ROM (`XE402A0`) directly in C++17.
 
 ## Clock Tree
 

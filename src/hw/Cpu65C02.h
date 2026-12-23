@@ -11,7 +11,7 @@ public:
     virtual void write(uint16_t addr, uint8_t value) = 0;
 };
 
-// Cycle-accurate WDC 65C02 CPU core (as integrated inside the Yamaha YM3420 "OPU" LSI).
+// Cycle-accurate WDC 65C02 CPU core (as integrated inside the YM3420 "OPU" LSI).
 class Cpu65C02 {
 public:
     enum Flag : uint8_t {

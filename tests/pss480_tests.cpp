@@ -235,7 +235,7 @@ double measureDominantFreq(const std::vector<float>& x, double fs, double fMin, 
 
 void probeAllButtons(const std::vector<uint8_t>& pgm, const std::vector<uint8_t>& wave) {
     std::printf("\n=== Button Matrix Live Firmware Probe (10 rows x 8 cols) ===\n");
-    // Pre-boot once and snapshot clean post-boot state (takes ~600 ms for Yamaha power-on self-init!)
+    // Pre-boot once and snapshot clean post-boot state (takes ~600 ms for power-on self-init!)
     PSS480Board base;
     base.loadProgramRom(pgm.data(), pgm.size());
     if (!wave.empty()) base.loadWaveRom(wave.data(), wave.size());
@@ -799,7 +799,7 @@ int main(int argc, char** argv) {
     }
 
     if (pgm.size() == PSS480Board::kPgmRomSize) {
-        std::printf("\n=== Test 2: Real Yamaha PSS-480 Boot & Hardware Verification ===\n");
+        std::printf("\n=== Test 2: Real PSS-480 Boot & Hardware Verification ===\n");
         PSS480Board board;
         CHECK(board.loadProgramRom(pgm.data(), pgm.size()), "loadProgramRom failed");
         if (!wave.empty()) {

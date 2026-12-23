@@ -1,8 +1,6 @@
 # OpenAM-PSS480
 
-Hardware-level emulator of the 1988 Yamaha PortaSound PSS-480 and PSS-580 Music Station, packaged as a VST3, AU, CLAP, LV2, and Standalone instrument plugin with JUCE 8. It runs the original 256 KB 65C02 firmware ROM (`XE418C00`) and 128 KB RYP-7 percussion wave ROM (`XE402A0`) on a cycle-stepped hardware motherboard combining the Yamaha YM3420 ("OPU") 65C02 + 2-op FM tone generator, YM3419 ("RYP7") PCM drum rompler, external gate array (`IC5`), and Stereo Symphonic BBD chorus.
-
-Unofficial preservation project: not made, endorsed, or supported by Yamaha Corporation.
+Hardware-level emulator of the 1988 PSS-480 and PSS-580 Music Station, packaged as a VST3, AU, CLAP, LV2, and Standalone instrument plugin with JUCE 8. It runs the original 256 KB 65C02 firmware ROM (`XE418C00`) and 128 KB RYP-7 percussion wave ROM (`XE402A0`) on a cycle-stepped hardware motherboard combining the YM3420 ("OPU") 65C02 + 2-op FM tone generator, YM3419 ("RYP7") PCM drum rompler, external gate array (`IC5`), and Stereo Symphonic BBD chorus.
 
 ![OpenAM-PSS480 front panel running Voice 00 Synth Brass with Stereo Symphonic](docs/screenshots/preview.png)
 
@@ -10,13 +8,13 @@ Unofficial preservation project: not made, endorsed, or supported by Yamaha Corp
 
 ## Bring your own ROM
 
-No proprietary Yamaha firmware or wave ROM binaries are included in this repository. Supply your own legally dumped Yamaha PSS-480 / PSS-580 Program and Wave ROMs (or a `.zip` archive containing both):
+No proprietary firmware or wave ROM binaries are included in this repository. Supply your own legally dumped PSS-480 / PSS-580 Program and Wave ROMs (or a `.zip` archive containing both):
 
 | File | Description | Size |
 |---|---|---|
-| `yamaha_pss480_pss580_pgm_xe418c00.bin` | Program, Voice, and Style ROM (`IC4`, `XE418C00`) | 262,144 bytes (256 KB) |
-| `yamaha_pss480_pss580_wave_xe402a0.bin` | RYP-7 PCM Drum Wave ROM (`IC3`, `XE402A0`) | 131,072 bytes (128 KB) |
-| `yamaha_pss480_pss580.zip` (alternative) | ZIP archive containing both binaries above | Both ROMs |
+| `pss480_pss580_pgm_xe418c00.bin` | Program, Voice, and Style ROM (`IC4`, `XE418C00`) | 262,144 bytes (256 KB) |
+| `pss480_pss580_wave_xe402a0.bin` | RYP-7 PCM Drum Wave ROM (`IC3`, `XE402A0`) | 131,072 bytes (128 KB) |
+| `pss480_pss580.zip` (alternative) | ZIP archive containing both binaries above | Both ROMs |
 
 On startup, OpenAM-PSS480 automatically searches:
 
@@ -34,7 +32,7 @@ OpenAM-PSS480 ships with **`Alan M Bank A`** (`presets/Alan_M_PSS480_Bank_A.syx`
 
 | Subsystem | Original silicon | Emulation details |
 |---|---|---|
-| Main CPU | WDC 65C02 inside Yamaha `YM3420` ("OPU") (`src/hw/Cpu65C02.h/.cpp`) | Runs at `1.375 MHz` (`5.5 MHz / 4`, 24 CPU cycles per native FM sample), executing the unmodified `XE418C00` firmware with zero illegal opcodes and zero unmapped bus accesses. |
+| Main CPU | WDC 65C02 inside `YM3420` ("OPU") (`src/hw/Cpu65C02.h/.cpp`) | Runs at `1.375 MHz` (`5.5 MHz / 4`, 24 CPU cycles per native FM sample), executing the unmodified `XE418C00` firmware with zero illegal opcodes and zero unmapped bus accesses. |
 | FM sound engine | `YM3420` ("OPU") 12-voice, 2-operator FM (`src/hw/YM3420Fm.h/.cpp`) | Clocked at `57,291.6667 Hz` (`5.5 MHz / 96`) with 256-entry `logsin`/`exp` tables, 23-bit phase accumulators, all 4 `SIN TBL` waveforms (`Sine`, `Squared Sine`, `Half Sine`, `Squared Half Sine`), 6-bit envelope rates, modulator feedback (`0-7`), global LFO (`PMS`/`AMS`/`AME`), and 4 programmable hardware timers (`28.65 kHz`). |
 | PCM drum engine | `YM3419` ("RYP7") 8-channel PCM rompler (`src/hw/YM3419Ryp7.h/.cpp`) | Decodes the 128 KB `XE402A0` Wave ROM directly (12-bit packed and 8-bit linear PCM, full/half-speed playback, 5-bit attenuation, 3-bit stereo pan) across all 11 percussion instruments. |
 | Gate array, chorus, and memory | External Gate Array (`IC5`) + BBD Chorus + 8 KB SRAM (`src/hw/PSS480Board.h/.cpp`) | 16-bank ROM switcher, 10x8 front-panel button matrix, 11x8 keyboard + data-entry matrix, 12 display/LED latches driving slanted red 7-segment displays, Stereo Symphonic BBD chorus switched directly by `$031B` bit 0, 8 KB battery-backed CMOS SRAM persisted in DAW state, and 4-point cubic Hermite resampling to any host sample rate. |
@@ -43,9 +41,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered 65C0
 
 ## Front panel and screenshots
 
-- Authentic 1988 Yamaha PortaSound PSS-480 "Music Station" front panel in matte charcoal ABS, wide horizontal louvered stereo speaker grilles, smoked piano-black glass fascia, color-coded tactile bar switches (mint-teal `VOICE`/`ACCOMP`, warm-gold `STYLE`/`INTRO`/`FILL`/`ENDING`/`DEMO`, coral-red `START/STOP`/`STORE`, cool-grey `AUTO ACCOMPANIMENT`/`BANKS`), and grooved horizontal `ANALOG LPF`, `MASTER VOL`, `FM LEVEL`, and `DRUM LEVEL` slide controls.
+- Authentic 1988 PSS-480 "Music Station" front panel in matte charcoal ABS, wide horizontal louvered stereo speaker grilles, smoked piano-black glass fascia, color-coded tactile bar switches (mint-teal `VOICE`/`ACCOMP`, warm-gold `STYLE`/`INTRO`/`FILL`/`ENDING`/`DEMO`, coral-red `START/STOP`/`STORE`, cool-grey `AUTO ACCOMPANIMENT`/`BANKS`), and grooved horizontal `ANALOG LPF`, `MASTER VOL`, `FM LEVEL`, and `DRUM LEVEL` slide controls.
 - Slanted red 3-digit Tempo/Digital Synth and 2-digit Voice/Style 7-segment LEDs paired with clickable catalog readouts (100 factory FM voices, 5 User Synth Banks, 100 Rhythm styles), live mint-teal oscilloscope, real-time 2-op FM signal flow (`OP1 MOD -> OP2 CAR`) with 12-voice polyphony bar, and 11-pad RYP7 PCM drum monitor.
-- Recessed Yamaha-style serrated **Pitch Bend** (spring-loaded, driving Gate Array ADC `$1810` + MIDI Pitch Bend) and **Modulation** (`CC 1`) wheels beside a playable 49-key (`C2-C6`) vintage ivory keybed with mouse glissando, QWERTY playback (`Z-M`, `Q-I`, `[`/`]` octave shift), bidirectional MIDI UART I/O, and dual-color key tracking (played/DAW notes vs live YM3420 FM notes).
+- Recessed serrated **Pitch Bend** (spring-loaded, driving Gate Array ADC `$1810` + MIDI Pitch Bend) and **Modulation** (`CC 1`) wheels beside a playable 49-key (`C2-C6`) vintage ivory keybed with mouse glissando, QWERTY playback (`Z-M`, `Q-I`, `[`/`]` octave shift), bidirectional MIDI UART I/O, and dual-color key tracking (played/DAW notes vs live YM3420 FM notes).
 
 Digital Synthesizer edit mode (`Voice 73 Synth Brass 2`, `6.07 WAVE/FB`, Vibrato + Sustain + Symphonic):
 
@@ -85,4 +83,4 @@ Outputs are written under `build/OpenPSS480_artefacts/Release/` (`VST3/OpenAM-PS
 
 ## License
 
-Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE). Yamaha, PortaSound, PSS-480, and PSS-580 are trademarks of Yamaha Corporation and are used solely for factual reference.
+Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
