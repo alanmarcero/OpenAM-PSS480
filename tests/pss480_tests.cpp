@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -769,6 +770,57 @@ void testDspRegressionsNoRom() {
         const float rRev = firstTickRatio(true);
         CHECK(rDry < 0.94f && rRev > 0.985f,
               "PSS480-004 Key-Off >=0xC0 must enter ReverbTail on tick 1 (dryRatio=%.4f revRatio=%.4f)", rDry, rRev);
+    }
+
+    // Smooth release tail regression: TL > 0 carrier (TL=28, RR=8) must fade smoothly through <-60 dB to <-95 dB with zero -72 dB truncation cliff
+    {
+        YM3420Fm fm;
+        fm.writeReg(0x20, 0x40);
+        fm.writeReg(0x40, 0x01); fm.writeReg(0x60, 0x7F); fm.writeReg(0x80, 0x3F);
+        fm.writeReg(0x48, 0x01); fm.writeReg(0x68, 28);   fm.writeReg(0x88, 0x3F);
+        fm.writeReg(0xA8, 0x00); fm.writeReg(0xC8, 0x00); fm.writeReg(0xE8, 0x08);
+        fm.writeReg(0x28, (4027 >> 6) & 0x1F);
+        fm.writeReg(0x30, 4027 & 0x3F);
+        fm.writeReg(0x38, (((4027 >> 11) & 3) << 5) | (4 << 2));
+        fm.writeReg(0x08, 0x18);
+
+        constexpr int kWin = 573; // ~10 ms @ 57,291.67 Hz
+        std::vector<float> win(kWin);
+        std::generate(win.begin(), win.end(), [&] {
+            float l = 0.0f;
+            float r = 0.0f;
+            fm.stepSample(l, r);
+            return l;
+        });
+
+        fm.writeReg(0x08, 0x00);
+        std::vector<double> windowsDb(70);
+        std::generate(windowsDb.begin(), windowsDb.end(), [&] {
+            std::generate(win.begin(), win.end(), [&] {
+                float l = 0.0f;
+                float r = 0.0f;
+                fm.stepSample(l, r);
+                return l;
+            });
+            const double sumSq = std::inner_product(win.begin(), win.end(), win.begin(), 0.0);
+            const double rms = std::sqrt(sumSq / static_cast<double>(kWin));
+            return 20.0 * std::log10(std::max(rms, 1.0e-9));
+        });
+
+        const auto cliffIt = std::adjacent_find(windowsDb.begin(), windowsDb.end(), [](double prev, double next) {
+            return prev > -85.0 && (prev - next) > 12.0;
+        });
+        const auto spikeIt = std::adjacent_find(windowsDb.begin(), windowsDb.end(), [](double prev, double next) {
+            return next > -90.0 && (next - prev) > 2.0;
+        });
+        const auto tailWindows = std::count_if(windowsDb.begin(), windowsDb.end(), [](double db) {
+            return db < -60.0 && db > -90.0;
+        });
+        CHECK(windowsDb.front() > -35.0 && windowsDb.back() < -95.0,
+              "YM3420 TL=28 release start=%.2f dB end=%.2f dB", windowsDb.front(), windowsDb.back());
+        CHECK(cliffIt == windowsDb.end() && spikeIt == windowsDb.end() && tailWindows >= 5,
+              "YM3420 TL=28 release must decay smoothly through <-60 dB without truncation cliff (tailWins=%lld)",
+              static_cast<long long>(tailWindows));
     }
     std::printf("  DSP regressions test complete.\n");
 }

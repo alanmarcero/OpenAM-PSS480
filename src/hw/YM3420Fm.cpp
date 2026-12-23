@@ -528,7 +528,7 @@ uint32_t YM3420Fm::calcPhaseInc(const Voice& v, const Operator& op) const {
     return outInc;
 }
 
-int16_t YM3420Fm::evalOperator(const Operator& op, uint32_t phase10, uint16_t amsAtten) const {
+int32_t YM3420Fm::evalOperator(const Operator& op, uint32_t phase10, uint16_t amsAtten) const {
     const uint32_t p = phase10 & 0x3FFu;
     const bool negHalf = (p & 0x200u) != 0;
 
@@ -557,17 +557,15 @@ int16_t YM3420Fm::evalOperator(const Operator& op, uint32_t phase10, uint16_t am
                         + (static_cast<uint32_t>(op.tl) << 5)
                         + (static_cast<uint32_t>(amsAtten) << 2);
 
-    // Silence threshold (~78 dB = 13 octaves -> shifted out of 13-bit operator output)
-    if (totalAtten >= (13u << 8)) {
+    // Preserve 8 extra fractional bits (21-bit signed peak ±1048576) so TL > 0 release tails fade smoothly past -120 dB
+    if (totalAtten >= (21u << 8)) {
         return 0;
     }
 
     const uint32_t shift = totalAtten >> 8;
     const uint32_t frac  = totalAtten & 0xFFu;
-    // Authentic OPM/OPN/OPU 13-bit signed operator output: sExpTable (1024..2048) << 1 -> peak ±4096
-    // Gives exact 4*pi max FM modulation index (modOut >> 1 = ±2048 in 10-bit phase space)
-    int32_t mag = static_cast<int32_t>((static_cast<uint32_t>(sExpTable[frac]) << 1) >> shift);
-    return static_cast<int16_t>(negHalf ? -mag : mag);
+    int32_t mag = static_cast<int32_t>((static_cast<uint32_t>(sExpTable[frac]) << 9) >> shift);
+    return negHalf ? -mag : mag;
 }
 
 void YM3420Fm::stepSample(float& outL, float& outR) {
@@ -614,22 +612,22 @@ void YM3420Fm::stepSample(float& outL, float& outR) {
         }
 
         const uint32_t modPhase10 = static_cast<uint32_t>((static_cast<int32_t>(mod.phase >> 13) + fbMod) & 0x3FF);
-        const int16_t modOut = evalOperator(mod, modPhase10, mod.ame ? amBase : 0);
+        const int16_t modOut = static_cast<int16_t>(evalOperator(mod, modPhase10, mod.ame ? amBase : 0) >> 8);
         mod.fb[1] = mod.fb[0];
         mod.fb[0] = modOut;
 
-        // Carrier modulated by Modulator output (authentic OPM/OPN 4*pi max modulation index)
+        // Carrier modulated by 13-bit Modulator output (authentic OPM/OPN 4*pi max modulation index)
         const uint32_t carPhase10 = static_cast<uint32_t>((static_cast<int32_t>(car.phase >> 13) + (modOut >> 1)) & 0x3FF);
-        const int16_t carOut = evalOperator(car, carPhase10, car.ame ? amBase : 0);
+        const int32_t carOut = evalOperator(car, carPhase10, car.ame ? amBase : 0);
 
         mix += carOut;
-        v.lastOut = static_cast<float>(carOut) / 4096.0f;
+        v.lastOut = static_cast<float>(carOut) / (4096.0f * 256.0f);
     }
 
     // Scale 12-voice sum into clean studio headroom (matching YM3420 hardware DAC gain:
     // factory voices have Carrier TL = 6..25 plus keyboard velocity offset, so single note ≈ 0.15-0.30,
     // 4-note chord ≈ 0.55-0.80, full 12-voice accomp + melody stays cleanly below clipping)
-    const float sample = static_cast<float>(mix) / 3600.0f;
+    const float sample = static_cast<float>(mix) / (3600.0f * 256.0f);
     outL = sample;
     outR = sample;
 }
@@ -657,7 +655,7 @@ YM3420Fm::VoiceTelemetry YM3420Fm::getVoiceTelemetry(int voice) const {
 int YM3420Fm::activeVoiceCount() const {
     int count = 0;
     for (const auto& v : voices_) {
-        if (v.op[1].egState != EgState::Off && v.op[1].egLevel < 0x3E0) {
+        if (v.op[1].egState != EgState::Off && v.op[1].egLevel < 0x3FF) {
             ++count;
         }
     }
