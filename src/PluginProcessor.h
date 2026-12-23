@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 
 #include "PssMidiOutput.h"
 #include "hw/PSS480Board.h"

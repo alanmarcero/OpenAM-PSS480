@@ -1,3 +1,4 @@
+#include <cstddef>
 // Headless UI screenshot generator and real JUCE VST3 host validation tool for OpenAM-PSS480.
 #include "PluginEditor.h"
 #include "PluginProcessor.h"

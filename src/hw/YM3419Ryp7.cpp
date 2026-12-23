@@ -1,3 +1,4 @@
+#include <cstddef>
 #include "YM3419Ryp7.h"
 
 #include <algorithm>

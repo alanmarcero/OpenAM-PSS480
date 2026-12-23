@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #pragma once
+#include <cstddef>
 
 #include "PatchBankManager.h"
 #if __has_include("SuiteToolbar.h")

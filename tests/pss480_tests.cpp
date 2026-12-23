@@ -1,3 +1,4 @@
+#include <cstddef>
 #include "hw/Cpu65C02.h"
 #include "hw/PSS480Board.h"
 #include "hw/YM3419Ryp7.h"
