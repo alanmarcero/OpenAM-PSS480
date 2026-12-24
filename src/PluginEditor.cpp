@@ -446,9 +446,26 @@ void OpenPSS480AudioProcessorEditor::toggleExtendedSettingsOverlay() {
                                   });
     };
 
+    suite::ExtendedSettingsCapabilities caps;
+    caps.showQuality = false;
+    caps.showSafetyBuffer = false;
+    caps.showMulticore = false;
+    caps.showOpenGl = false;
+    caps.showAftertouchCurve = false;
+    caps.showPitchBendOverride = false;
+    caps.showMpe = false;
+    caps.showMacros = false;
+    caps.showTuningControls = false;
+    caps.showVoiceControls = false;
+    caps.showVintageDrift = false;
+    caps.showVoiceSpread = false;
+    caps.showAuthenticDac = false;
+    caps.showKeyboardToggle = false;
+    caps.showPostFxTab = false;
+
     settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
         processor_.getExtendedSettings(), &processor_.midiCc(),
-        &processor_.mtsClient(), romInfo, std::move(cb), "OpenAM-PSS480");
+        &processor_.mtsClient(), romInfo, std::move(cb), "OpenAM-PSS480", std::move(caps));
     addAndMakeVisible(*settingsDialog_);
     resized();
 }
