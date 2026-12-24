@@ -105,7 +105,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenPSS480AudioProcessor::cr
         juce::ParameterID{ "pitchWheel", 1 }, "Pitch Bend Wheel",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.005f), 0.0f,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            return juce::String::formatted("%+.0f%%", v * 100.0f);
+            const int pct = juce::roundToInt(v * 100.0f);
+            return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
         })));
     perfGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "modWheel", 1 }, "Modulation Wheel",
