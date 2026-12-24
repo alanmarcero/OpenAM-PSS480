@@ -813,6 +813,51 @@ int runUiAndWheelSelfTests() {
                 return 1;
             }
         }
+        // 6h. Four bundled banks (28,800 bytes) reach the UART whole, and a fifth bank is refused.
+        {
+            const auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            const auto tmpPgm = tmpDir.getChildFile("pss480_rx_count_pgm.bin");
+            const auto tmpBank = tmpDir.getChildFile("pss480_rx_count_bank.syx");
+            const auto tmpSram = tmpDir.getChildFile("pss480_rx_count.sram");
+            // The program counts UART RX bytes in $2000-$2001.
+            std::vector<uint8_t> pgm(pss480::PSS480Board::kPgmRomSize, 0xEA);
+            const uint8_t countLoop[] = { 0xAD, 0x21, 0x03, 0x10, 0xFB, 0xAD, 0x20, 0x03, 0xEE, 0x00,
+                                          0x20, 0xD0, 0xF3, 0xEE, 0x01, 0x20, 0x4C, 0x00, 0x80 };
+            std::copy(std::begin(countLoop), std::end(countLoop), pgm.begin());
+            pgm[0x7FFC] = 0x00; pgm[0x7FFD] = 0x80;
+            tmpPgm.replaceWithData(pgm.data(), pgm.size());
+            tmpBank.replaceWithData(BinaryData::Alan_M_PSS480_Bank_A_syx,
+                                    static_cast<size_t>(BinaryData::Alan_M_PSS480_Bank_A_syxSize));
+            OpenPSS480AudioProcessor p;
+            juce::String msg;
+            p.loadRomFile(tmpPgm, msg);
+            p.prepareToPlay(48000.0, 512);
+            auto rxCount = [&] {
+                juce::MemoryBlock sram;
+                p.exportNvramBackup(tmpSram);
+                tmpSram.loadFileAsData(sram);
+                const auto* ram = static_cast<const uint8_t*>(sram.getData());
+                return ram[0] | (ram[1] << 8);
+            };
+            const int before = rxCount();
+            int accepted = 0;
+            for (int i = 0; i < 5; ++i)
+                accepted += p.loadSysExFile(tmpBank, msg) ? 1 : 0;
+            juce::AudioBuffer<float> block(2, 512);
+            for (int i = 0; i < 1000; ++i) {
+                juce::MidiBuffer none;
+                p.processBlock(block, none);
+            }
+            const int received = rxCount() - before;
+            tmpPgm.deleteFile();
+            tmpBank.deleteFile();
+            tmpSram.deleteFile();
+            std::printf("  bank .syx loads: %d of 5 accepted, %d bytes received\n", accepted, received);
+            if (accepted != 4 || received != 4 * 7200) {
+                std::printf("UI TEST FAIL: .syx bytes were dropped, or the queue overflow was not refused\n");
+                return 1;
+            }
+        }
     }
 
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");

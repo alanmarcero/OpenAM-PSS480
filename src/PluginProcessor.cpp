@@ -370,6 +370,10 @@ bool OpenPSS480AudioProcessor::loadSysExFile(const juce::File& file, juce::Strin
         outMessage = "Failed to read SysEx file.";
         return false;
     }
+    if (mb.getSize() > decltype(sysexTxFifo_)::kMask - sysexTxFifo_.sizeApprox()) {
+        outMessage = "SysEx file does not fit in the UART queue (" + juce::String(mb.getSize()) + " bytes).";
+        return false;
+    }
     const auto* ptr = static_cast<const uint8_t*>(mb.getData());
     for (size_t i = 0; i < mb.getSize(); ++i)
         (void)sysexTxFifo_.push(ptr[i]);
