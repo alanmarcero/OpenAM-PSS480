@@ -1,5 +1,6 @@
 #include <cstddef>
 // Headless UI screenshot generator and real JUCE VST3 host validation tool for OpenAM-PSS480.
+#include "BinaryData.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "suite/MidiOutFramer.h"
@@ -554,14 +555,30 @@ int runUiAndWheelSelfTests() {
             return 1;
         }
 
-        // 6e. SysEx .syx (39 bytes) + Drag-to-DAW MIDI clip (.mid) export + PatchBankManager
+        // 6e. Voice .syx export + Drag-to-DAW MIDI clip (.mid) export + PatchBankManager
         juce::File tmpSyx = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("pss480_verify.syx");
-        tmpSyx.deleteFile();
-        if (!proc.exportVoiceSysex(tmpSyx) || tmpSyx.getSize() != 39) {
-            std::printf("UI TEST FAIL: PSS-480 39-byte .syx export failed\n");
-            return 1;
+        {
+            // User voice 1 and the edit buffer get bundled voice 0, which has bytes with bit 7 set.
+            const auto* bank = reinterpret_cast<const uint8_t*>(BinaryData::Alan_M_PSS480_Bank_A_syx);
+            const juce::File tmpSram = tmpSyx.withFileExtension("sram");
+            OpenPSS480AudioProcessor px;
+            juce::MemoryBlock sram, exported;
+            px.exportNvramBackup(tmpSram);
+            tmpSram.loadFileAsData(sram);
+            auto* ram = static_cast<uint8_t*>(sram.getData());
+            ram[0x054C] = 0xFA;
+            for (size_t i = 0; i < 32; ++i)
+                ram[0x0580 + i] = ram[0x0620 + i] = static_cast<uint8_t>((bank[6 + 2 * i] << 4) | bank[7 + 2 * i]);
+            tmpSram.replaceWithData(sram.getData(), sram.getSize());
+            const bool ok = px.importNvramBackup(tmpSram) && px.exportVoiceSysex(tmpSyx) && tmpSyx.loadFileAsData(exported);
+            std::printf("  voice export (%s): %d bytes\n", px.romStatusText().toRawUTF8(), static_cast<int>(exported.getSize()));
+            tmpSram.deleteFile();
+            tmpSyx.deleteFile();
+            if (!ok || exported != juce::MemoryBlock(bank, 72)) {
+                std::printf("UI TEST FAIL: voice .syx export does not match bundled voice packet 0\n");
+                return 1;
+            }
         }
-        tmpSyx.deleteFile();
         juce::File midClip = proc.renderSeqMidiClip();
         if (!midClip.existsAsFile() || midClip.getSize() < 32) {
             std::printf("UI TEST FAIL: Drag-to-DAW MIDI clip export failed\n");

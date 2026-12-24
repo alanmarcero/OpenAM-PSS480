@@ -380,20 +380,18 @@ bool OpenPSS480AudioProcessor::loadSysExFile(const juce::File& file, juce::Strin
 }
 
 bool OpenPSS480AudioProcessor::exportVoiceSysex(const juce::File& file) {
-    // Export PSS-480/580 VM (Voice Memory) Bulk Dump format:
-    // F0 43 76 00 <33 bytes voice data from SRAM> <checksum> F7 (39 bytes)
+    // The firmware keeps the current voice in a 32-byte edit buffer at $2620.
+    // The slot nibbles stay 0, as in the bundled bank.
     std::lock_guard<std::mutex> lock(boardMutex_);
-    std::array<uint8_t, 39> syx{};
+    std::array<uint8_t, kFormat00VoiceBytes> syx{};
     syx[0] = 0xF0; syx[1] = 0x43; syx[2] = 0x76; syx[3] = 0x00;
     const auto& ram = board_.sram();
-    int sum = 0;
-    for (size_t i = 0; i < 33; ++i) {
-        const uint8_t b = ram[(0x0500 + i) % ram.size()] & 0x7Fu;
-        syx[4 + i] = b;
-        sum += b;
+    for (size_t i = 0; i < 32; ++i) {
+        syx[6 + 2 * i] = ram[0x0620 + i] >> 4;
+        syx[7 + 2 * i] = ram[0x0620 + i] & 0x0Fu;
     }
-    syx[37] = static_cast<uint8_t>((-sum) & 0x7F);
-    syx[38] = 0xF7;
+    syx[70] = computeFormat00Checksum(syx.data() + 4);
+    syx[71] = 0xF7;
     return file.replaceWithData(syx.data(), syx.size());
 }
 
