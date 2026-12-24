@@ -72,7 +72,8 @@ inline uint8_t egRateStep(uint8_t rate6, uint32_t egCounter) {
 // PMS scale (in 1/1024ths of fnum at max PMD=127, matching OPM vibrato depth)
 constexpr uint16_t kPmsDepth[8] = { 0, 5, 10, 20, 40, 80, 160, 320 };
 
-// AMS shift (right-shift on LFO AM value 0..127 -> 0, 23.9, 47.8, 95.6 dB scaled to 10-bit EG)
+// AMS right-shift on (LFO AM value * AMD) >> 8, range 0..126.
+// At AMD 127, AMS 0-3 give at most 0, 2.9, 5.9 and 11.8 dB of attenuation.
 constexpr uint8_t kAmsShift[4] = { 8, 2, 1, 0 };
 
 } // namespace
