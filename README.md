@@ -56,7 +56,7 @@ Built-in 1988 Demo Song and RYP7 stereo PCM drums live (`124 BPM`, `RIM` + `CHH`
 
 ## Building from source
 
-Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux (override via `-DPSS480_FORMATS=...`). JUCE 8.0.9 is fetched from GitHub unless `-DPSS480_JUCE_DIR=/path/to/JUCE` is set.
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3, CLAP and Standalone, plus AU on macOS and LV2 on Linux. Override the JUCE formats with `-DPSS480_FORMATS=...`; turn off CLAP with `-DOPENAM_BUILD_CLAP=OFF`. JUCE 8.0.9 is fetched from GitHub unless `-DPSS480_JUCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -69,7 +69,7 @@ On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 .\build.ps1
 ```
 
-Outputs are written under `build/OpenPSS480_artefacts/Release/` (`VST3/OpenAM-PSS480.vst3`, `AU/OpenAM-PSS480.component` on macOS, `LV2/OpenAM-PSS480.lv2` on Linux, and `Standalone/OpenAM-PSS480`).
+Outputs are written under `build/OpenPSS480_artefacts/Release/` (`VST3/OpenAM-PSS480.vst3`, `CLAP/OpenAM-PSS480.clap`, `AU/OpenAM-PSS480.component` on macOS, `LV2/OpenAM-PSS480.lv2` on Linux, and `Standalone/OpenAM-PSS480`).
 
 ### Running verification tests
 
