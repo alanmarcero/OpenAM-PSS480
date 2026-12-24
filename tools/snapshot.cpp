@@ -924,6 +924,26 @@ int runUiAndWheelSelfTests() {
                 std::printf("UI TEST FAIL: .syx bytes were dropped, or the queue overflow was not refused\n");
                 return 1;
             }
+
+            // 6l. A mod wheel sweep sends CC 1 only for a new 7-bit value, at most once per 10 ms.
+            auto sweepCc1 = [&](float from, float to, int steps, int blockSize) {
+                const int start = rxCount();
+                juce::AudioBuffer<float> sweepBlock(2, blockSize);
+                for (int i = 0; i <= steps + 100; ++i) {
+                    p.setModWheel(from + (to - from) * float(std::min(i, steps)) / float(steps));
+                    juce::MidiBuffer none;
+                    p.processBlock(sweepBlock, none);
+                }
+                return (rxCount() - start) / 3;
+            };
+            const int slowSweep = sweepCc1(0.0f, 1.0f, 1000, 512);
+            const int fastSweep = sweepCc1(1.0f, 0.0f, 750, 32);
+            tmpSram.deleteFile();
+            std::printf("  mod wheel sweeps: %d CC 1 messages over 10.7 s, %d over 0.5 s\n", slowSweep, fastSweep);
+            if (slowSweep > 128 || fastSweep > 1 + 750 * 32 / 480 + 100 * 32 / 480) {
+                std::printf("UI TEST FAIL: the mod wheel sends CC 1 too often\n");
+                return 1;
+            }
         }
     }
 

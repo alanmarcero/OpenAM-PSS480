@@ -659,10 +659,6 @@ void OpenPSS480AudioProcessor::setModWheel(float unipolar0To1) {
     const float clamped = std::clamp(unipolar0To1, 0.0f, 1.0f);
     modWheelNorm_.store(clamped, std::memory_order_relaxed);
     setParamSynced(apvts, "modWheel", clamped);
-    PendingCmd cmd;
-    cmd.type = PendingCmd::Type::ModWheel;
-    cmd.a = std::clamp(static_cast<int>(std::lround(clamped * 127.0f)), 0, 127);
-    enqueueCmd(cmd);
 }
 
 void OpenPSS480AudioProcessor::sendTestChord() {
@@ -783,11 +779,6 @@ void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
                 board_.sendMidiBytes(pbMsg, 3);
                 break;
             }
-            case PendingCmd::Type::ModWheel: {
-                const uint8_t modMsg[3] = { 0xB0, 0x01, static_cast<uint8_t>(c.a & 0x7F) };
-                board_.sendMidiBytes(modMsg, 3);
-                break;
-            }
             case PendingCmd::Type::MidiShort:
                 if (c.midiLen > 0) board_.sendMidiBytes(c.midiBytes, c.midiLen);
                 break;
@@ -906,10 +897,15 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         board_.sendMidiBytes(pbMsg, 3);
     }
     const float mwVal = std::clamp(MidiCcMapping::valueForEntry(ccModWheel_), 0.0f, 1.0f);
-    if (std::abs(mwVal - lastModWheelApvts_) > 0.002f) {
-        lastModWheelApvts_ = mwVal;
+    const int mwCc = std::clamp(static_cast<int>(std::lround(mwVal * 127.0f)), 0, 127);
+    // The firmware silences a held note when CC 1 messages arrive less than about 6 ms apart.
+    // Send a changed 7-bit value at most once per 10 ms, with the latest value.
+    modWheelCcWait_ = std::max(0, modWheelCcWait_ - numSamples);
+    if (mwCc != lastModWheelCc_ && modWheelCcWait_ == 0) {
+        lastModWheelCc_ = mwCc;
+        modWheelCcWait_ = static_cast<int>(currentSampleRate_ / 100.0);
         modWheelNorm_.store(mwVal, std::memory_order_relaxed);
-        const uint8_t modMsg[3] = { 0xB0, 0x01, static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(mwVal * 127.0f)), 0, 127)) };
+        const uint8_t modMsg[3] = { 0xB0, 0x01, static_cast<uint8_t>(mwCc) };
         board_.sendMidiBytes(modMsg, 3);
     }
 

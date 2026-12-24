@@ -158,7 +158,6 @@ private:
             KeyMatrix,
             KeyNote,
             PitchWheel,
-            ModWheel,
             MidiShort,
             Reset,
             Panic
@@ -201,7 +200,8 @@ private:
     const MidiCcMapping::Entry* ccPitchWheel_ = nullptr;
     const MidiCcMapping::Entry* ccModWheel_ = nullptr;
     float lastPitchWheelApvts_ = 0.0f;
-    float lastModWheelApvts_ = 0.0f;
+    int lastModWheelCc_ = 0;
+    int modWheelCcWait_ = 0;
     uint64_t lastUndoHash_ = 0;
     suite::StateUndoManager undo_;
     suite::AbCompareSlots abSlots_;
