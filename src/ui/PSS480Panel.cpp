@@ -2519,9 +2519,9 @@ void PSS480Panel::drawKeyboard(juce::Graphics& g) const {
     }
 
     g.setColour(kSilkMuted);
-    static constexpr const char* kKeyPercLabels[7] = { "RIM", "SNR", "BD", "CHH", "OHH", "TOM", "CYM" };
-    for (int i = 0; i < 7 && (22 + i) < static_cast<int>(whiteKeys_.size()); ++i) {
-        const auto& wk = whiteKeys_[22 + i];
+    static constexpr const char* kKeyPercLabels[6] = { "RIM", "SNR", "CHH", "OHH", "CRASH", "RIDE" };
+    for (int i = 0; i < 6 && (23 + i) < static_cast<int>(whiteKeys_.size()); ++i) {
+        const auto& wk = whiteKeys_[23 + i];
         g.drawText(kKeyPercLabels[i], static_cast<int>(wk.rect.getX()), 533, static_cast<int>(wk.rect.getWidth()), 9,
                    juce::Justification::centred);
     }
