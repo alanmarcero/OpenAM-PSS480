@@ -203,6 +203,7 @@ private:
     float lastPitchWheelApvts_ = 0.0f;
     int lastModWheelCc_ = 0;
     int modWheelCcWait_ = 0;
+    uint8_t hostModWheelMsg_[3] = {};
     uint64_t lastUndoHash_ = 0;
     suite::StateUndoManager undo_;
     suite::AbCompareSlots abSlots_;

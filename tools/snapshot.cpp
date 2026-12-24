@@ -880,16 +880,55 @@ int runUiAndWheelSelfTests() {
                 return 1;
             }
         }
+        // A host CC 1 lane: a 0-127-0 ramp every 1 ms for 1 s at 48 kHz, then CC 1 = 100.
+        auto addCc1Lane = [](juce::MidiBuffer& m, int blockStart, int blockSize) {
+            for (int t = (blockStart + 47) / 48 * 48; t < blockStart + blockSize && t <= 48000; t += 48) {
+                const int v = t == 48000 ? 100 : juce::roundToInt(127.0 * (t < 24000 ? t / 24000.0 : 2.0 - t / 24000.0));
+                m.addEvent(juce::MidiMessage::controllerEvent(1, 1, v), t - blockStart);
+            }
+        };
+        // 6o. A held note sounds at the same level after the host CC 1 lane.
+        if (proc.hasProgramRom()) {
+            OpenPSS480AudioProcessor q;
+            q.prepareToPlay(48000.0, 512);
+            juce::AudioBuffer<float> qBlock(2, 512);
+            auto levelDb = [&](int blocks, const juce::MidiBuffer& first, bool lane) {
+                double e = 0.0;
+                for (int b = 0; b < blocks; ++b) {
+                    juce::MidiBuffer m;
+                    if (b == 0) m = first;
+                    if (lane) addCc1Lane(m, b * 512, 512);
+                    q.processBlock(qBlock, m);
+                    for (int i = 0; i < 512; ++i) e += double(qBlock.getSample(0, i)) * qBlock.getSample(0, i);
+                }
+                return 10.0 * std::log10(e / (blocks * 512) + 1e-30);
+            };
+            juce::MidiBuffer pc, on;
+            pc.addEvent(juce::MidiMessage::programChange(1, 0), 0);
+            on.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(127)), 0);
+            levelDb(150, {}, false);
+            levelDb(30, pc, false);
+            levelDb(47, on, false);
+            const double held = levelDb(19, {}, false);
+            levelDb(95, {}, true);
+            levelDb(28, {}, false);
+            const double after = levelDb(19, {}, false);
+            std::printf("  held note: %.1f dB before a host CC 1 lane, %.1f dB after\n", held, after);
+            if (std::abs(after - held) > 1.0) {
+                std::printf("UI TEST FAIL: a host CC 1 lane every 1 ms silenced the held note\n");
+                return 1;
+            }
+        }
         // 6h. Four bundled banks (28,800 bytes) reach the UART whole, and a fifth bank is refused.
         {
             const auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
             const auto tmpPgm = tmpDir.getChildFile("pss480_rx_count_pgm.bin");
             const auto tmpBank = tmpDir.getChildFile("pss480_rx_count_bank.syx");
             const auto tmpSram = tmpDir.getChildFile("pss480_rx_count.sram");
-            // The program counts UART RX bytes in $2000-$2001.
+            // The program counts UART RX bytes in $2000-$2001 and keeps the last byte in $2002.
             std::vector<uint8_t> pgm(pss480::PSS480Board::kPgmRomSize, 0xEA);
-            const uint8_t countLoop[] = { 0xAD, 0x21, 0x03, 0x10, 0xFB, 0xAD, 0x20, 0x03, 0xEE, 0x00,
-                                          0x20, 0xD0, 0xF3, 0xEE, 0x01, 0x20, 0x4C, 0x00, 0x80 };
+            const uint8_t countLoop[] = { 0xAD, 0x21, 0x03, 0x10, 0xFB, 0xAD, 0x20, 0x03, 0x8D, 0x02, 0x20,
+                                          0xEE, 0x00, 0x20, 0xD0, 0xF0, 0xEE, 0x01, 0x20, 0x4C, 0x00, 0x80 };
             std::copy(std::begin(countLoop), std::end(countLoop), pgm.begin());
             pgm[0x7FFC] = 0x00; pgm[0x7FFD] = 0x80;
             tmpPgm.replaceWithData(pgm.data(), pgm.size());
@@ -899,11 +938,13 @@ int runUiAndWheelSelfTests() {
             juce::String msg;
             p.loadRomFile(tmpPgm, msg);
             p.prepareToPlay(48000.0, 512);
+            int lastRx = 0;
             auto rxCount = [&] {
                 juce::MemoryBlock sram;
                 p.exportNvramBackup(tmpSram);
                 tmpSram.loadFileAsData(sram);
                 const auto* ram = static_cast<const uint8_t*>(sram.getData());
+                lastRx = ram[2];
                 return ram[0] | (ram[1] << 8);
             };
             const int before = rxCount();
@@ -938,10 +979,19 @@ int runUiAndWheelSelfTests() {
             };
             const int slowSweep = sweepCc1(0.0f, 1.0f, 1000, 512);
             const int fastSweep = sweepCc1(1.0f, 0.0f, 750, 32);
+            const int laneStart = rxCount();
+            juce::AudioBuffer<float> laneBlock(2, 512);
+            for (int b = 0; b < 100; ++b) {
+                juce::MidiBuffer lane;
+                addCc1Lane(lane, b * 512, 512);
+                p.processBlock(laneBlock, lane);
+            }
+            const int hostLane = (rxCount() - laneStart) / 3;
             tmpSram.deleteFile();
-            std::printf("  mod wheel sweeps: %d CC 1 messages over 10.7 s, %d over 0.5 s\n", slowSweep, fastSweep);
-            if (slowSweep > 128 || fastSweep > 1 + 750 * 32 / 480 + 100 * 32 / 480) {
-                std::printf("UI TEST FAIL: the mod wheel sends CC 1 too often\n");
+            std::printf("  mod wheel sweeps: %d CC 1 messages over 10.7 s, %d over 0.5 s; host lane: %d, last value %d\n",
+                        slowSweep, fastSweep, hostLane, lastRx);
+            if (slowSweep > 128 || fastSweep > 1 + 750 * 32 / 480 + 100 * 32 / 480 || hostLane > 1 + 100 * 512 / 480 || lastRx != 100) {
+                std::printf("UI TEST FAIL: the mod wheel sends CC 1 too often, or the last host value was lost\n");
                 return 1;
             }
         }
