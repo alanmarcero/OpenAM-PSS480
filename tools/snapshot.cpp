@@ -122,7 +122,7 @@ int renderDemoUiSnapshots() {
     const bool okHero = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png");
     const bool okPrev = saveComponentPng(*ed, "docs/screenshots/preview.png");
 
-    // 2. Digital Synthesizer Edit Shot: Voice 73 Classic Guitar + 6.07 WAVE/FB + Vibrato + Sustain + Symphonic
+    // 2. Digital Synthesizer Edit Shot: Voice 73 Classic Guitar + 6.07 F.B. LEVEL + Vibrato + Sustain + Symphonic
     OpenPSS480AudioProcessor::Telemetry edit{};
     edit.pgmLoaded = true;
     edit.waveLoaded = true;
@@ -1343,7 +1343,7 @@ int main(int argc, char** argv) {
     const bool ok1 = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png")
                   && saveComponentPng(*ed, "docs/screenshots/preview.png");
 
-    // 2. Digital Synthesizer Edit Shot: Voice 73 (Classic Guitar) + WAVE/FB parameter (6.0x) + Vibrato + Sustain
+    // 2. Digital Synthesizer Edit Shot: Voice 73 (Classic Guitar) + F.B. LEVEL parameter (6.0x) + Vibrato + Sustain
     proc.setKeyboardNote(48, false);
     proc.setKeyboardNote(60, false);
     proc.setKeyboardNote(64, false);

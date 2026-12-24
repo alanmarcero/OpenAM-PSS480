@@ -55,9 +55,9 @@ inline constexpr const char* kSynthParamNames[9] = {
     "1: CAR ATTACK",
     "2: MOD DECAY",
     "3: CAR DECAY",
-    "4: MOD SPECTRUM",
-    "5: CAR SPECTRUM",
-    "6: WAVE / FB",
+    "4: MOD FREQUENCY",
+    "5: CAR FREQUENCY",
+    "6: FEEDBACK LEVEL",
     "7: MODULATION",
     "8: TOTAL LEVEL"
 };

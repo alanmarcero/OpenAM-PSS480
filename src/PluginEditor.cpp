@@ -29,8 +29,8 @@ struct FmParamBtnDef {
 constexpr FmParamBtnDef kFmParamDefs[6] = {
     { "ATTACK",   5, 0 },
     { "DECAY",    5, 1 },
-    { "SPECTRUM", 5, 2 },
-    { "WAVE/FB",  5, 4 },
+    { "FREQUENCY",  5, 2 },
+    { "F.B. LEVEL", 5, 4 },
     { "MODUL",    5, 5 },
     { "LEVEL",    5, 3 }
 };

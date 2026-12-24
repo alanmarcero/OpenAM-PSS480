@@ -108,8 +108,8 @@ enum ParamLedId : uint8_t {
     kParamTempo = 0,
     kParamAttack,
     kParamDecay,
-    kParamSpectrum,
-    kParamWave,
+    kParamFreq,
+    kParamFb,
     kParamModul,
     kParamLevel,
     kParamTransp,
@@ -128,8 +128,8 @@ bool isParamLedActive(uint8_t latch6, bool pgmLoaded, uint8_t paramId) {
     switch (paramId) {
     case kParamAttack:   return ch == '0' || ch == '1';
     case kParamDecay:    return ch == '2' || ch == '3';
-    case kParamSpectrum: return ch == '4' || ch == '5';
-    case kParamWave:     return ch == '6';
+    case kParamFreq:     return ch == '4' || ch == '5';
+    case kParamFb:       return ch == '6';
     case kParamModul:    return ch == '7';
     case kParamLevel:    return ch == '8';
     case kParamTransp:   return ch == '9';
@@ -724,8 +724,8 @@ void PSS480Panel::buildButtons() {
 
         addBtn(sx + 0 * (w6 + gap), r1y, w6, h, "ATTACK",  "0 / 1", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 0, -6, kParamAttack,   false, IconGlyph::None, true, capH);
         addBtn(sx + 1 * (w6 + gap), r1y, w6, h, "DECAY",   "2 / 3", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 1, -6, kParamDecay,    false, IconGlyph::None, true, capH);
-        addBtn(sx + 2 * (w6 + gap), r1y, w6, h, "SPECTRM", "4 / 5", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 2, -6, kParamSpectrum, false, IconGlyph::None, true, capH);
-        addBtn(sx + 3 * (w6 + gap), r1y, w6, h, "WAVE",    "6 FB",  ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 4, -6, kParamWave,     false, IconGlyph::None, true, capH);
+        addBtn(sx + 2 * (w6 + gap), r1y, w6, h, "FREQUENCY", "4 / 5", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 2, -6, kParamFreq, false, IconGlyph::None, true, capH);
+        addBtn(sx + 3 * (w6 + gap), r1y, w6, h, "F.B. LEVEL", "6 FB", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 4, -6, kParamFb, false, IconGlyph::None, true, capH);
         addBtn(sx + 4 * (w6 + gap), r1y, w6, h, "MODUL.",  "7 DEP", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 5, -6, kParamModul,    false, IconGlyph::None, true, capH);
         addBtn(sx + 5 * (w6 + gap), r1y, w6, h, "LEVEL",   "8 OUT", ButtonKind::PanelMatrix, CapStyle::DarkBar, 5, 3, -6, kParamLevel,    false, IconGlyph::None, true, capH);
 
