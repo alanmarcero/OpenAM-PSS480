@@ -188,7 +188,7 @@ private:
 
     // Lock-free UI -> Audio queues & audio-thread delayed queue (zero heap allocs)
     suite::SpscRing<PendingCmd, 256> uiCmdFifo_;
-    suite::SpscRing<uint8_t, 4096> sysexTxFifo_;
+    suite::SpscRing<uint8_t, 32768> sysexTxFifo_;
     std::array<PendingCmd, 64> delayedCmds_{};
     int delayedCmdCount_ = 0;
     mutable suite::TripleBuffer<Telemetry> telemetryBuf_;

@@ -170,7 +170,7 @@ private:
     std::array<uint8_t, 10> buttonMatrix_{};
 
     // MIDI UART ($0320 RX data, $0321 status, $0327 ctrl, $0328 TX data) — zero-alloc fixed ring buffers
-    static constexpr size_t kMidiRingCap = 8192;
+    static constexpr size_t kMidiRingCap = 32768;
     std::array<uint8_t, kMidiRingCap> midiRxRing_{};
     size_t  midiRxHead_ = 0;
     size_t  midiRxTail_ = 0;
