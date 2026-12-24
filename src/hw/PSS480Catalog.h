@@ -62,8 +62,9 @@ inline constexpr const char* kSynthParamNames[9] = {
     "8: TOTAL LEVEL"
 };
 
+// The firmware never plays waves 6 and 7.
 inline constexpr const char* kRyp7DrumNames[11] = {
-    "RIM", "SNR", "CHH", "OHH", "CYM", "CLAP", "TOM H", "TOM M", "TOM L", "KICK", "COWB"
+    "KICK", "SNR", "CHH", "OHH", "RIDE", "CRASH", "WAVE 6", "WAVE 7", "TOM H", "TOM L", "RIM"
 };
 
 inline const char* getVoiceName(int voiceIdx) {

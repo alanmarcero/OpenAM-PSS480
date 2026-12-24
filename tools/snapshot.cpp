@@ -164,7 +164,7 @@ int renderDemoUiSnapshots() {
     live.rhythmPlaying = true;
     live.stereoSymphonic = true;
     live.activeFmVoices = 4;
-    live.activeDrumMask = (1u << 0) | (1u << 2) | (1u << 9);     // RIM + CHH + KICK
+    live.activeDrumMask = (1u << 0) | (1u << 2) | (1u << 9);     // KICK + CHH + TOM L
     live.meterL = 0.74f;
     live.meterR = 0.78f;
     live.pitchWheel = 0.0f;
