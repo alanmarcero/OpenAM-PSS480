@@ -2348,7 +2348,7 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
 }
 
 void PSS480Panel::drawPitchModWheels(juce::Graphics& g) const {
-    drawSingleWheel(g, modWheelRect_, modWheelUi_, false,
+    drawSingleWheel(g, modWheelRect_, modWheelUi_,
                     hoveredWheel_ == ActiveWheel::Mod, activeWheel_ == ActiveWheel::Mod, kPssMint);
 
     // Live-illuminated 1988 tapered modulation depth ramp beside the MOD wheel
@@ -2391,7 +2391,7 @@ void PSS480Panel::drawPitchModWheels(juce::Graphics& g) const {
 }
 
 void PSS480Panel::drawSingleWheel(juce::Graphics& g, juce::Rectangle<float> r, float valueNorm,
-                                  bool isBipolar, bool hovered, bool active, juce::Colour barCol) const {
+                                  bool hovered, bool active, juce::Colour barCol) const {
     // Deep recessed vertical wheel cavity
     g.setColour(juce::Colour(0xFF060709));
     g.fillRoundedRectangle(r.expanded(2.0f), 4.0f);
@@ -2419,7 +2419,7 @@ void PSS480Panel::drawSingleWheel(juce::Graphics& g, juce::Rectangle<float> r, f
     g.fillRect(drum.getRight() - 2.3f, drum.getY() + 4.0f, 1.3f, drum.getHeight() - 8.0f);
 
     // Cylindrical angular projection: center detent (0.0) maps to theta = 0 (drum center Y)
-    const float wheelAngle = isBipolar ? (-valueNorm * 0.96f) : (0.92f - valueNorm * 1.84f);
+    const float wheelAngle = 0.92f - valueNorm * 1.84f;
     const float radius = drum.getHeight() * 0.54f;
     const float cy = drum.getCentreY();
     const float indicatorY = std::clamp(cy + std::sin(wheelAngle) * radius,

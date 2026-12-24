@@ -254,7 +254,7 @@ private:
     void drawTactileButton(juce::Graphics& g, const TactileButton& b, bool hovered, bool pressed) const;
     void drawPitchModWheels(juce::Graphics& g) const;
     void drawSingleWheel(juce::Graphics& g, juce::Rectangle<float> r, float valueNorm,
-                         bool isBipolar, bool hovered, bool active, juce::Colour barCol) const;
+                         bool hovered, bool active, juce::Colour barCol) const;
     void drawKeyboard(juce::Graphics& g) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PSS480Panel)
