@@ -95,8 +95,9 @@ void PSS480Board::reset(bool preserveSram) {
     chorusWritePos_ = 0;
     chorusLfoPhase_ = 0.0f;
     chorusWetMix_ = 0.0f;
-    masterGainCur_ = -1.0f;
-    masterGainLeft_ = 0;
+    masterRamp_.jumpTo(masterGain_);
+    fmRamp_.jumpTo(fmMix_);
+    drumRamp_.jumpTo(drumMix_);
     scopeBuf_.fill(0.0f);
     scopeWritePos_ = 0;
 
@@ -389,22 +390,13 @@ void PSS480Board::stepNativeSampleSplit(float& outL, float& outR,
     }
     chorusWritePos_ = (chorusWritePos_ + 1) & (kChorusBufSize - 1);
 
-    constexpr int kMasterRampLen = 286; // 5 ms at YM3420 rate (57,291.7 Hz)
-    if (masterGainCur_ < 0.0f) {
-        masterGainCur_ = masterGainTarget_ = masterGain_;
-        masterGainLeft_ = 0;
-    } else if (std::fabs(masterGain_ - masterGainTarget_) > 0.0f) {
-        masterGainTarget_ = masterGain_;
-        masterGainStep_ = (masterGainTarget_ - masterGainCur_) / static_cast<float>(kMasterRampLen);
-        masterGainLeft_ = kMasterRampLen;
-    }
-    if (masterGainLeft_ > 0)
-        masterGainCur_ = (--masterGainLeft_ > 0) ? (masterGainCur_ + masterGainStep_) : masterGainTarget_;
-
-    const float rawFmL = fmStereoL * fmMix_ * masterGainCur_;
-    const float rawFmR = fmStereoR * fmMix_ * masterGainCur_;
-    const float rawDrL = drL * drumMix_ * masterGainCur_;
-    const float rawDrR = drR * drumMix_ * masterGainCur_;
+    const float master = masterRamp_.next();
+    const float fmGain = fmRamp_.next() * master;
+    const float drumGain = drumRamp_.next() * master;
+    const float rawFmL = fmStereoL * fmGain;
+    const float rawFmR = fmStereoR * fmGain;
+    const float rawDrL = drL * drumGain;
+    const float rawDrR = drR * drumGain;
 
     applyPostDacBus(mainFilter_, rawFmL + rawDrL, rawFmR + rawDrR, outL, outR);
     applyPostDacBus(fmFilter_, rawFmL, rawFmR, fmLOut, fmROut);
