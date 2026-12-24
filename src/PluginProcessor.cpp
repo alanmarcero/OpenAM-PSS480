@@ -909,6 +909,11 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         const uint8_t modMsg[3] = { 0xB0, 0x01, static_cast<uint8_t>(mwCc) };
         board_.sendMidiBytes(modMsg, 3);
     }
+    if (hostModWheelMsg_[0] != 0 && modWheelCcWait_ == 0) {
+        modWheelCcWait_ = static_cast<int>(currentSampleRate_ / 100.0);
+        board_.sendMidiBytes(hostModWheelMsg_, 3);
+        hostModWheelMsg_[0] = 0;
+    }
 
     drainPendingCommandsLocked(numSamples);
 
@@ -988,8 +993,12 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 return;
             }
             if (midiCc_.applyCc(cc, val)) return;
-            if (cc == 1)
+            if (cc == 1) {
                 modWheelNorm_.store(std::clamp(static_cast<float>(val) / 127.0f, 0.0f, 1.0f), std::memory_order_relaxed);
+                // The mod wheel gate at the start of a later block sends the latest value.
+                std::copy(raw, raw + 3, hostModWheelMsg_);
+                return;
+            }
             board_.sendMidiBytes(raw, static_cast<size_t>(sz));
             return;
         }
