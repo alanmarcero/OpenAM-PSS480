@@ -426,7 +426,6 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
     lpfAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor_.apvts, "analogFilter", lpfSwitch_);
 
-    buildChassisCache();
     buildLayout();
     refreshTelemetry();
 }
@@ -476,9 +475,11 @@ void PSS480Panel::setPreviewTelemetry(const OpenPSS480AudioProcessor::Telemetry&
     repaint();
 }
 
-void PSS480Panel::buildChassisCache() {
-    chassisCache_ = juce::Image(juce::Image::ARGB, kLogicalW, kLogicalH, true);
+void PSS480Panel::buildChassisCache(float scale) {
+    chassisScale_ = scale;
+    chassisCache_ = juce::Image(juce::Image::ARGB, juce::roundToInt(kLogicalW * scale), juce::roundToInt(kLogicalH * scale), true);
     juce::Graphics g(chassisCache_);
+    g.addTransform(juce::AffineTransform::scale(scale));
 
     // 1. Main 1988 matte charcoal-black molded ABS chassis body
     juce::ColourGradient bodyGrad(kAbsTop, 0.0f, kHeaderH, kAbsBot, 0.0f, static_cast<float>(kLogicalH), false);
@@ -490,9 +491,9 @@ void PSS480Panel::buildChassisCache() {
     {
         juce::Image::BitmapData bm(chassisCache_, juce::Image::BitmapData::readWrite);
         uint32_t rng = 0x50535334u;
-        for (int y = static_cast<int>(kHeaderH); y < kLogicalH; ++y) {
+        for (int y = static_cast<int>(kHeaderH * scale); y < chassisCache_.getHeight(); ++y) {
             auto* row = bm.getLinePointer(y);
-            for (int x = 0; x < kLogicalW; ++x) {
+            for (int x = 0; x < chassisCache_.getWidth(); ++x) {
                 rng = rng * 1664525u + 1013904223u;
                 const int delta = static_cast<int>((rng >> 29) & 0x07) - 3;
                 uint8_t* px = row + x * bm.pixelStride;
@@ -1440,7 +1441,10 @@ void PSS480Panel::openResetMenu() {
 }
 
 void PSS480Panel::paint(juce::Graphics& g) {
-    g.drawImageAt(chassisCache_, 0, 0);
+    // A logical-size cache blurs its text above 1x.
+    const float scale = std::max(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (scale != chassisScale_) buildChassisCache(scale);
+    g.drawImageTransformed(chassisCache_, juce::AffineTransform::scale(1.0f / scale));
 
     drawTopHeaderDynamic(g);
     drawStereoMeters(g, { 1144.0f, 5.0f, 162.0f, 26.0f });
