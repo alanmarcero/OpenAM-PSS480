@@ -243,6 +243,8 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
     if (sw >= 660 && sh >= 384) setSize(sw, sh);
     else                        setSize(kWidth, kHeight);
 
+    // Show the current patch before the first timer tick.
+    timerCallback();
     startTimerHz(30);
 }
 

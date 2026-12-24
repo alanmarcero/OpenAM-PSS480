@@ -966,6 +966,20 @@ int runUiAndWheelSelfTests() {
         }
     }
 
+    // 6k. A new editor shows the current patch in the toolbar before the first timer tick.
+    {
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> ed4(static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        juce::String patchText;
+        for (auto* child : ed4->getChildren())
+            if (auto* tb = dynamic_cast<suite::SuiteToolbar*>(child))
+                for (auto* c : tb->getChildren())
+                    if (auto* b = dynamic_cast<juce::TextButton*>(c); b != nullptr && b->getButtonText().endsWith("  v")) patchText = b->getButtonText();
+        if (patchText.isEmpty() || patchText == "Init  v") {
+            std::printf("UI TEST FAIL: a new editor shows \"%s\" in the toolbar, not the current patch\n", patchText.toRawUTF8());
+            return 1;
+        }
+    }
+
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");
     return 0;
 }
