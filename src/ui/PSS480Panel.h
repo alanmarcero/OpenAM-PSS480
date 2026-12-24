@@ -123,7 +123,6 @@ private:
 
     enum class ActiveWheel {
         None,
-        Pitch,
         Mod
     };
 
@@ -157,7 +156,6 @@ private:
     std::vector<KeyRect> whiteKeys_;
     std::vector<KeyRect> blackKeys_;
     juce::Rectangle<float> keyboardWellRect_;
-    juce::Rectangle<float> pitchWheelRect_;
     juce::Rectangle<float> modWheelRect_;
     juce::Rectangle<float> voiceReadoutHitRect_;
     juce::Rectangle<float> rhythmReadoutHitRect_;
@@ -176,7 +174,6 @@ private:
     ActiveWheel hoveredWheel_ = ActiveWheel::None;
     float wheelDragStartY_ = 0.0f;
     float wheelDragStartVal_ = 0.0f;
-    float pitchWheelUi_ = 0.0f;
     float modWheelUi_ = 0.0f;
     bool storeArmed_ = false;
     int storeArmTicks_ = 0;
