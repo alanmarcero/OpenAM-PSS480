@@ -83,7 +83,7 @@ private:
         KeypadDark,     // Sculpted 1988 PSS-480 dark numeric keycap with warm-gold top accent strip
         LightGrey,      // Iconic cool light-grey rectangular cap (Auto Accomp, Sync, Banks, Value)
         CoralRed,       // Iconic coral-magenta cap (START/STOP, STORE)
-        WarmGold,       // Iconic golden-yellow cap (INTRO/FILL/ENDING, DEMO, STYLE)
+        WarmGold,       // Golden-yellow cap (INTRO/FILL, DEMO, STYLE)
         MintTeal,       // Iconic mint-teal cap (VOICE, ACCOMP)
         EffectSwitch    // Sleek dark switch paired with side red jewel LED
     };
