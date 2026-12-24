@@ -786,6 +786,15 @@ int runUiAndWheelSelfTests() {
                 std::printf("UI TEST FAIL: note-off sent while bypassed left the note stuck\n");
                 return 1;
             }
+            const bool zeroSampleOk = tailAfterRelease("note-off in a zero-sample block",
+                [](OpenPSS480AudioProcessor& p, juce::AudioBuffer<float>&, juce::MidiBuffer& midi) {
+                    juce::AudioBuffer<float> empty(2, 0);
+                    p.processBlock(empty, midi);
+                });
+            if (!zeroSampleOk) {
+                std::printf("UI TEST FAIL: note-off in a zero-sample block left the note stuck\n");
+                return 1;
+            }
         }
     }
 
