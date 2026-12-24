@@ -625,6 +625,10 @@ int runUiAndWheelSelfTests() {
                 std::printf("UI TEST FAIL: Extended Settings walk found no MIDI tab controls\n");
                 return 1;
             }
+            if (texts.contains("Save CC Profile") || texts.contains("Load CC Profile")) {
+                std::printf("UI TEST FAIL: Extended Settings shows CC profile buttons that have no callback\n");
+                return 1;
+            }
         }
         ed2->setSettingsOverlayVisible(false);
         ed2->setFmEditorOverlayVisible(true);
