@@ -81,10 +81,10 @@ private:
         HeaderDark,     // Slim top VSTi utility button
         DarkBar,        // Matte charcoal 1988 PSS-480 micro-bar keycap (Synth, Param, MIDI)
         KeypadDark,     // Sculpted 1988 PSS-480 dark numeric keycap with warm-gold top accent strip
-        LightGrey,      // Iconic cool light-grey rectangular cap (Auto Accomp, Sync, Banks, Value)
+        LightGrey,      // Cool light-grey rectangular cap (Auto Accomp, Sync Start, Sync Break, Banks, Value)
         CoralRed,       // Iconic coral-magenta cap (START/STOP, STORE)
         WarmGold,       // Golden-yellow cap (INTRO/FILL, DEMO, STYLE)
-        MintTeal,       // Iconic mint-teal cap (VOICE, ACCOMP)
+        MintTeal,       // Mint-teal cap (VOICE)
         EffectSwitch    // Sleek dark switch paired with side red jewel LED
     };
 

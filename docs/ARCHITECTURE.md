@@ -58,7 +58,7 @@ The YM3420 implements **12 voices** arranged as **6 voice pairs** (`pair = reg &
 - **Status LED Banks (`$180A – $180E`, `L7..L11`):**
   - `L8` bits `5, 6, 7`: Auto Bass Chord (`OFF`, `Single Finger`, `Fingered`).
   - `L10` bits `0..5`: Digital Effects (`Vibrato`, `Sustain`, `Reverb`, `Portamento`, `Stereo Symphonic`, `Duet`).
-  - `L11` bit `2`: Accompaniment ON/OFF.
+  - `L11` bit `2`: Synchro Break (on at power-on).
 - **49-Key Keyboard + Data Entry Matrix (`$0319 / $031A -> $0318`, active-LOW):**
   - Keys C2 (36) – C6 (84): `row = (96 - note) / 6`, `col = (96 - note) % 6`.
   - `UP (+)`: Row 10, Col 6; `DOWN (-)`: Row 10, Col 7; `RESET`: both simultaneously.
