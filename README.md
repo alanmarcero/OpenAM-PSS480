@@ -46,7 +46,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered 65C0
 - Slanted red 3-digit Tempo/Digital Synth and 2-digit Voice/Style 7-segment LEDs paired with clickable catalog readouts (100 factory FM voices, 5 User Synth Banks, 100 Rhythm styles), live mint-teal oscilloscope, real-time 2-op FM signal flow (`OP1 MOD -> OP2 CAR`) with 12-voice polyphony bar, and 11-pad RYP7 PCM drum monitor.
 - Recessed serrated **Modulation** (`CC 1`) wheel beside a playable 49-key (`C2-C6`) vintage ivory keybed with mouse glissando, QWERTY playback (`Z-M`, `Q-I`, `[`/`]` octave shift), bidirectional MIDI UART I/O, and dual-color key tracking (played/DAW notes vs live YM3420 FM notes). The panel has no pitch bend wheel: the PSS-480 has none, and the firmware ignores pitch bend in its default MIDI mode 00. The Pitch Bend Wheel host parameter stays so saved sessions load.
 
-Digital Synthesizer edit mode (`Voice 73 Classic Guitar`, `6.07 WAVE/FB`, Vibrato + Sustain + Symphonic):
+Digital Synthesizer edit mode (`Voice 73 Classic Guitar`, `6.07 F.B. LEVEL`, Vibrato + Sustain + Symphonic):
 
 ![OpenAM-PSS480 Digital Synthesizer edit mode](docs/screenshots/pss480-synth-edit.png)
 
