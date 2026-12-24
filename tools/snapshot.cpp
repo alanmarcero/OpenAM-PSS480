@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <memory>
 
 namespace {
@@ -930,6 +931,37 @@ int runUiAndWheelSelfTests() {
     for (const char* exe : { "auval", "auvaltool", "pluginval", "vst3plugintesthost" }) {
         if (!suite::LastSessionState::isPluginHelperProcessName(exe)) {
             std::printf("UI TEST FAIL: LastSessionState runs inside %s\n", exe);
+            return 1;
+        }
+    }
+
+    // 6j. The LIM button is lit only while the limiter is on.
+    {
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> ed3(static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        suite::SuiteToolbar* toolbar = nullptr;
+        juce::TextButton* lim = nullptr;
+        for (auto* child : ed3->getChildren())
+            if (auto* tb = dynamic_cast<suite::SuiteToolbar*>(child)) toolbar = tb;
+        const juce::StringArray limLabels{ "LIM:-", "SOFT", "BRKW", "LOOK" };
+        if (toolbar != nullptr)
+            for (auto* child : toolbar->getChildren())
+                if (auto* b = dynamic_cast<juce::TextButton*>(child); b != nullptr && limLabels.contains(b->getButtonText())) lim = b;
+        if (lim == nullptr) {
+            std::printf("UI TEST FAIL: toolbar LIM button not found\n");
+            return 1;
+        }
+        std::map<juce::String, juce::uint32> colourByLabel;
+        for (int i = 0; i < 4; ++i) {
+            lim->onClick();
+            colourByLabel[lim->getButtonText()] = lim->findColour(juce::TextButton::buttonColourId).getARGB();
+        }
+        const auto off = colourByLabel["LIM:-"];
+        const auto on = colourByLabel["SOFT"];
+        toolbar->setMasterState(0.0f, 0, false);
+        const auto restoredOff = lim->findColour(juce::TextButton::buttonColourId).getARGB();
+        if (off == on || colourByLabel["BRKW"] != on || colourByLabel["LOOK"] != on || restoredOff != off) {
+            std::printf("UI TEST FAIL: LIM button colour does not follow the limiter mode (off=%08X soft=%08X brkw=%08X look=%08X restored off=%08X)\n",
+                        off, on, colourByLabel["BRKW"], colourByLabel["LOOK"], restoredOff);
             return 1;
         }
     }
