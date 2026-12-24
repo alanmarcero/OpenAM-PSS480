@@ -346,19 +346,13 @@ int runUiAndWheelSelfTests() {
         }
         panel.mouseUp(makeMouseEvent(panel, { 455.0f, 670.0f }));
 
-        // 5c. Overlapping mouseDown after pitch wheel drag must spring-return pitch wheel to center
+        // 5c. The panel has no pitch wheel: a drag where it was leaves pitch bend centred.
         panel.mouseDown(makeMouseEvent(panel, { 47.0f, 614.0f }));
         panel.mouseDrag(makeMouseEvent(panel, { 47.0f, 550.0f }));
-        t = stepAudio();
-        if (t.pitchWheel <= 0.5f || t.pitchWheelAdc <= 0x60) {
-            std::printf("UI TEST FAIL: pitch wheel drag up did not deflect (pb=%.3f adc=0x%02X)\n",
-                        t.pitchWheel, t.pitchWheelAdc);
-            return 1;
-        }
-        panel.mouseDown(makeMouseEvent(panel, { 100.0f, 100.0f }));
+        panel.mouseUp(makeMouseEvent(panel, { 47.0f, 550.0f }));
         t = stepAudio();
         if (std::fabs(t.pitchWheel) > 1e-4f || t.pitchWheelAdc != 0x40) {
-            std::printf("UI TEST FAIL: overlapping mouseDown left pitch wheel stuck (pb=%.3f adc=0x%02X)\n",
+            std::printf("UI TEST FAIL: a drag at the old pitch wheel position bent the pitch (pb=%.3f adc=0x%02X)\n",
                         t.pitchWheel, t.pitchWheelAdc);
             return 1;
         }
@@ -386,23 +380,6 @@ int runUiAndWheelSelfTests() {
         t = stepAudio();
         if (t.activeKeys[48 - 36]) {
             std::printf("UI TEST FAIL: destroying editor left mouse-held C3 key stuck on\n");
-            return 1;
-        }
-
-        // 5f. Host destroys editor while pitch wheel is deflected -> must spring-return to center
-        ed.reset(static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
-        ed->panel().mouseDown(makeMouseEvent(ed->panel(), { 47.0f, 614.0f }));
-        ed->panel().mouseDrag(makeMouseEvent(ed->panel(), { 47.0f, 550.0f }));
-        t = stepAudio();
-        if (t.pitchWheel <= 0.5f) {
-            std::printf("UI TEST FAIL: pitch wheel drag before teardown failed\n");
-            return 1;
-        }
-        ed.reset();
-        t = stepAudio();
-        if (std::fabs(t.pitchWheel) > 1e-4f || t.pitchWheelAdc != 0x40) {
-            std::printf("UI TEST FAIL: destroying editor left pitch wheel deflected (pb=%.3f adc=0x%02X)\n",
-                        t.pitchWheel, t.pitchWheelAdc);
             return 1;
         }
 

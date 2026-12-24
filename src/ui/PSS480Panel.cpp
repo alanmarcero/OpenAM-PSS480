@@ -466,7 +466,6 @@ void PSS480Panel::setPreviewTelemetry(const OpenPSS480AudioProcessor::Telemetry&
     previewTelemetry_ = preview;
     if (enabled) {
         telemetry_ = preview;
-        pitchWheelUi_ = preview.pitchWheel;
         modWheelUi_ = preview.modWheel;
         smoothMeterL_ = preview.meterL;
         smoothMeterR_ = preview.meterR;
@@ -630,19 +629,7 @@ void PSS480Panel::buildChassisCache() {
 
     g.setFont(makeCondensedFont(10.5f));
     g.setColour(kSilkWhite);
-    g.drawText("PITCH", 28, 524, 38, 13, juce::Justification::centred);
     g.drawText("MOD",   82, 524, 38, 13, juce::Justification::centred);
-
-    // Pitch bend +, minor quarters, center detent tick, and - calibration marks
-    g.setFont(makeCondensedFont(10.0f));
-    g.setColour(kSilkSilver);
-    g.drawText("+", 18, 542, 11, 12, juce::Justification::centred);
-    g.drawText("-", 18, 673, 11, 12, juce::Justification::centred);
-    g.setColour(kSilkMuted.withAlpha(0.70f));
-    g.fillRect(23.0f, 579.0f, 4.0f, 1.0f);
-    g.fillRect(23.0f, 649.0f, 4.0f, 1.0f);
-    g.setColour(kSilkWhite.withAlpha(0.92f));
-    g.fillRect(20.5f, 613.2f, 7.0f, 1.8f);
 
     // MOD wheel +/- endpoint labels (live tapered depth ramp is rendered dynamically in drawPitchModWheels)
     g.setFont(makeCondensedFont(9.5f));
@@ -663,7 +650,6 @@ void PSS480Panel::buildLayout() {
     fmSlider_.setBounds(26, 481, 106, 25);
     drumSlider_.setBounds(142, 481, 106, 25);
 
-    pitchWheelRect_ = { 30.0f, 544.0f, 34.0f, 140.0f };
     modWheelRect_   = { 84.0f, 544.0f, 34.0f, 140.0f };
 
     voiceReadoutHitRect_  = { 240.0f, 55.0f, 272.0f, 38.0f };
@@ -883,7 +869,6 @@ void PSS480Panel::buildKeyboardGeometry() {
 void PSS480Panel::refreshTelemetry() {
     if (previewTelemetryActive_) {
         telemetry_ = previewTelemetry_;
-        pitchWheelUi_ = telemetry_.pitchWheel;
         modWheelUi_ = telemetry_.modWheel;
         smoothMeterL_ = telemetry_.meterL;
         smoothMeterR_ = telemetry_.meterR;
@@ -897,7 +882,6 @@ void PSS480Panel::refreshTelemetry() {
     const auto next = processor_.getTelemetry();
     ++animFrame_;
 
-    const float nextPitch = (activeWheel_ != ActiveWheel::Pitch) ? next.pitchWheel : pitchWheelUi_;
     const float nextMod = (activeWheel_ != ActiveWheel::Mod) ? next.modWheel : modWheelUi_;
     float nextMeterL = std::max(next.meterL, smoothMeterL_ * 0.84f);
     float nextMeterR = std::max(next.meterR, smoothMeterR_ * 0.84f);
@@ -975,11 +959,9 @@ void PSS480Panel::refreshTelemetry() {
                       || next.stereoSymphonic != telemetry_.stereoSymphonic
                       || next.activeFmVoices != telemetry_.activeFmVoices
                       || next.activeKeys != telemetry_.activeKeys
-                      || std::abs(nextPitch - pitchWheelUi_) > 0.002f
                       || std::abs(nextMod - modWheelUi_) > 0.002f;
 
     telemetry_ = next;
-    pitchWheelUi_ = nextPitch;
     modWheelUi_ = nextMod;
     smoothMeterL_ = nextMeterL;
     smoothMeterR_ = nextMeterR;
@@ -1041,16 +1023,11 @@ int PSS480Panel::hitTestKey(juce::Point<float> p) const {
 }
 
 PSS480Panel::ActiveWheel PSS480Panel::hitTestWheel(juce::Point<float> p) const {
-    if (pitchWheelRect_.expanded(3.0f).contains(p)) return ActiveWheel::Pitch;
     if (modWheelRect_.expanded(3.0f).contains(p))   return ActiveWheel::Mod;
     return ActiveWheel::None;
 }
 
 void PSS480Panel::releaseActiveMouseInteractions() {
-    if (activeWheel_ == ActiveWheel::Pitch) {
-        pitchWheelUi_ = 0.0f;
-        processor_.setPitchWheel(0.0f);
-    }
     activeWheel_ = ActiveWheel::None;
 
     if (pressedBtnIdx_ >= 0) {
@@ -1117,7 +1094,7 @@ void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
     if (wheel != ActiveWheel::None) {
         activeWheel_ = wheel;
         wheelDragStartY_ = p.y;
-        wheelDragStartVal_ = (wheel == ActiveWheel::Pitch) ? pitchWheelUi_ : modWheelUi_;
+        wheelDragStartVal_ = modWheelUi_;
         repaint();
         return;
     }
@@ -1160,14 +1137,6 @@ void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
 
 void PSS480Panel::mouseDrag(const juce::MouseEvent& e) {
     const float fineScale = e.mods.isShiftDown() ? 0.25f : 1.0f;
-    if (activeWheel_ == ActiveWheel::Pitch) {
-        const float dy = (wheelDragStartY_ - e.position.y) * fineScale;
-        const float travel = pitchWheelRect_.getHeight() * 0.46f;
-        pitchWheelUi_ = std::clamp(wheelDragStartVal_ + dy / travel, -1.0f, 1.0f);
-        processor_.setPitchWheel(pitchWheelUi_);
-        repaint();
-        return;
-    }
     if (activeWheel_ == ActiveWheel::Mod) {
         const float dy = (wheelDragStartY_ - e.position.y) * fineScale;
         const float travel = modWheelRect_.getHeight() * 0.85f;
@@ -1204,12 +1173,6 @@ void PSS480Panel::mouseUp(const juce::MouseEvent&) {
 
 void PSS480Panel::mouseDoubleClick(const juce::MouseEvent& e) {
     const ActiveWheel wheel = hitTestWheel(e.position);
-    if (wheel == ActiveWheel::Pitch) {
-        pitchWheelUi_ = 0.0f;
-        processor_.setPitchWheel(0.0f);
-        repaint();
-        return;
-    }
     if (wheel == ActiveWheel::Mod) {
         modWheelUi_ = 0.0f;
         processor_.setModWheel(0.0f);
@@ -1266,8 +1229,7 @@ void PSS480Panel::openControlMenu(juce::Component* comp) {
 void PSS480Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
     if (!scrollWheelEnabled_) return;
     const ActiveWheel target = hitTestWheel(e.position);
-    // Only the continuous unipolar MOD wheel responds to scroll-wheel adjustment;
-    // the spring-loaded PITCH wheel is drag-only so accidental trackpad scrolling never leaves pitch detuned.
+    // Only the MOD wheel responds to scroll-wheel adjustment.
     if (target == ActiveWheel::Mod) {
         modWheelUi_ = std::clamp(modWheelUi_ + wheel.deltaY * 0.25f, 0.0f, 1.0f);
         processor_.setModWheel(modWheelUi_);
@@ -2386,8 +2348,6 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
 }
 
 void PSS480Panel::drawPitchModWheels(juce::Graphics& g) const {
-    drawSingleWheel(g, pitchWheelRect_, pitchWheelUi_, true,
-                    hoveredWheel_ == ActiveWheel::Pitch, activeWheel_ == ActiveWheel::Pitch, kSilkWhite);
     drawSingleWheel(g, modWheelRect_, modWheelUi_, false,
                     hoveredWheel_ == ActiveWheel::Mod, activeWheel_ == ActiveWheel::Mod, kPssMint);
 
@@ -2419,17 +2379,10 @@ void PSS480Panel::drawPitchModWheels(juce::Graphics& g) const {
     g.strokePath(modRamp, juce::PathStrokeType(0.7f));
 
     // Bottom wheel telemetry readout (live percentage during drag/deflection, clean label at rest)
-    juce::String status = "PITCH BEND / CC1";
+    juce::String status = "MOD / CC1";
     juce::Colour statusCol = kSilkMuted;
-    if (activeWheel_ == ActiveWheel::Pitch || std::fabs(pitchWheelUi_) > 0.01f) {
-        const int pbPct = static_cast<int>(std::lround(pitchWheelUi_ * 100.0f));
-        status = "PB " + juce::String(pbPct >= 0 ? "+" : "") + juce::String(pbPct) + "%";
-        if (modClamped > 0.01f) {
-            status += " | CC1 " + juce::String(static_cast<int>(std::lround(modClamped * 127.0f)));
-        }
-        statusCol = kSilkSilver;
-    } else if (activeWheel_ == ActiveWheel::Mod || modClamped > 0.01f) {
-        status = "PITCH | CC1 " + juce::String(static_cast<int>(std::lround(modClamped * 127.0f)));
+    if (activeWheel_ == ActiveWheel::Mod || modClamped > 0.01f) {
+        status = "CC1 " + juce::String(static_cast<int>(std::lround(modClamped * 127.0f)));
         statusCol = kPssMint.withAlpha(0.85f);
     }
     g.setFont(makeCondensedFont(8.5f));
