@@ -808,10 +808,10 @@ void PSS480Panel::buildButtons() {
         const float capH = 24.0f;
 
         addBtn(sx + 0 * (w5 + gap), by, w5, bh, "START / STOP", "",      ButtonKind::PanelMatrix, CapStyle::CoralRed,  8, 0, -5, 1, false, IconGlyph::None, true, capH);
-        addBtn(sx + 1 * (w5 + gap), by, w5, bh, "SYNC",         "START", ButtonKind::PanelMatrix, CapStyle::LightGrey, 8, 1, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 2 * (w5 + gap), by, w5, bh, "INTRO",        "FILL 1",ButtonKind::PanelMatrix, CapStyle::WarmGold,  8, 2, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 3 * (w5 + gap), by, w5, bh, "FILL 2",       "VAR",   ButtonKind::PanelMatrix, CapStyle::WarmGold,  8, 3, -1, 0, false, IconGlyph::None, true, capH);
-        addBtn(sx + 4 * (w5 + gap), by, w5, bh, "ENDING",       "CODA",  ButtonKind::PanelMatrix, CapStyle::WarmGold,  8, 4, -1, 0, false, IconGlyph::None, true, capH);
+        addBtn(sx + 1 * (w5 + gap), by, w5, bh, "SYNC START",   "ENDING",ButtonKind::PanelMatrix, CapStyle::LightGrey, 8, 1, -1, 0, false, IconGlyph::None, true, capH);
+        addBtn(sx + 2 * (w5 + gap), by, w5, bh, "INTRO/FILL",   "1",     ButtonKind::PanelMatrix, CapStyle::WarmGold,  8, 2, -1, 0, false, IconGlyph::None, true, capH);
+        addBtn(sx + 3 * (w5 + gap), by, w5, bh, "INTRO/FILL",   "2",     ButtonKind::PanelMatrix, CapStyle::WarmGold,  8, 3, -1, 0, false, IconGlyph::None, true, capH);
+        addBtn(sx + 4 * (w5 + gap), by, w5, bh, "INTRO/FILL",   "3",     ButtonKind::PanelMatrix, CapStyle::WarmGold,  8, 4, -1, 0, false, IconGlyph::None, true, capH);
     }
 
     // DEMONSTRATION (Far Right golden-yellow bar cap matching physical PSS-480!)
