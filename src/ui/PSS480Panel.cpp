@@ -114,8 +114,8 @@ enum ParamLedId : uint8_t {
     kParamLevel,
     kParamTransp,
     kParamTuning,
-    kParamMidiCh,
-    kParamMidiCtl
+    kParamMidiMode,
+    kParamTxCh
 };
 
 bool isParamLedActive(uint8_t latch6, bool pgmLoaded, uint8_t paramId) {
@@ -134,8 +134,8 @@ bool isParamLedActive(uint8_t latch6, bool pgmLoaded, uint8_t paramId) {
     case kParamLevel:    return ch == '8';
     case kParamTransp:   return ch == '9';
     case kParamTuning:   return ch == 'A';
-    case kParamMidiCh:   return ch == 'C';
-    case kParamMidiCtl:  return ch == 'E';
+    case kParamMidiMode: return ch == 'C';
+    case kParamTxCh:     return ch == 'E';
     default:             return false;
     }
 }
@@ -151,10 +151,10 @@ juce::String resolveSynthParamLabel(uint8_t latch6) {
     switch (ch) {
     case '9': return "SYS 9: KEY TRANSPOSE";
     case 'A': return "SYS A: MASTER TUNING";
-    case 'b': return "SYS b: ACCOMP VOLUME";
-    case 'C': return "SYS C: MIDI CHANNEL";
-    case 'd': return "SYS d: MIDI MODE";
-    case 'E': return "SYS E: MIDI CONTROL";
+    case 'b': return "SYS b: MELODY VOLUME";
+    case 'C': return "SYS C: MIDI MODE";
+    case 'd': return "SYS d: RECEIVE CH FILTER";
+    case 'E': return "SYS E: TRANSMIT CHANNEL";
     default:  return "DIGITAL SYNTH EDIT";
     }
 }
@@ -749,8 +749,8 @@ void PSS480Panel::buildButtons() {
         addBtn(sx + 1 * (w3 + gap), 280.0f, w3, 49.0f, "TRANSP", "SYS 9", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 1, -6, kParamTransp, false, IconGlyph::None, true, capH);
         addBtn(sx + 2 * (w3 + gap), 280.0f, w3, 49.0f, "TUNING", "SYS A", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 2, -6, kParamTuning, false, IconGlyph::None, true, capH);
 
-        addBtn(sx,                  337.0f, w2, 49.0f, "MIDI CH",  "SYS C", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 4, -6, kParamMidiCh,  false, IconGlyph::None, true, capH);
-        addBtn(sx + w2 + gap,       337.0f, w2, 49.0f, "MIDI CTL", "SYS E", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 6, -6, kParamMidiCtl, false, IconGlyph::None, true, capH);
+        addBtn(sx,                  337.0f, w2, 49.0f, "MIDI MODE", "SYS C", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 4, -6, kParamMidiMode, false, IconGlyph::None, true, capH);
+        addBtn(sx + w2 + gap,       337.0f, w2, 49.0f, "TRANSMIT CH", "SYS E", ButtonKind::PanelMatrix, CapStyle::DarkBar, 7, 6, -6, kParamTxCh, false, IconGlyph::None, true, capH);
     }
 
     // Col 3: VOICE / STYLE SELECT Keypad + Quick Step Arrows (x = 716..926, w = 210)
