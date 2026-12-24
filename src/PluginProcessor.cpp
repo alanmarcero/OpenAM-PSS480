@@ -1279,6 +1279,14 @@ void OpenPSS480AudioProcessor::setStateInformation(const void* data, int sizeInB
                 }
             }
         }
+
+        // replaceState skips a bool when its stored value (such as 0.6) snaps to the restored value.
+        // Store the snapped value so the host reads back 0 or 1.
+        if (restoredOk) {
+            for (auto* p : getParameters())
+                if (auto* b = dynamic_cast<juce::AudioParameterBool*>(p))
+                    p->setValue(b->get() ? 1.0f : 0.0f);
+        }
     }
 
     if (restoredOk)
