@@ -41,7 +41,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 2.5; }
+    // Release rate 0 falls 60 dB in about 137 s, and the Symphonic chorus adds 10 ms.
+    double getTailLengthSeconds() const override { return 138.0; }
 
     int getNumPrograms() override { return 100; }
     int getCurrentProgram() override;

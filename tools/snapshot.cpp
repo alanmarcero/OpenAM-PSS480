@@ -1000,6 +1000,40 @@ int runUiAndWheelSelfTests() {
         }
     }
 
+    // 6m. The tail lasts until a release-rate-0 note falls 60 dB.
+    {
+        pss480::YM3420Fm fm;
+        fm.writeReg(0x20, 0x40);
+        fm.writeReg(0x40, 0x01); fm.writeReg(0x60, 0x7F); fm.writeReg(0x80, 0x3F);
+        fm.writeReg(0x48, 0x01); fm.writeReg(0x68, 0x00); fm.writeReg(0x88, 0x3F);
+        fm.writeReg(0xA8, 0x00); fm.writeReg(0xC8, 0x00); fm.writeReg(0xE8, 0x00); // D1R 0, D2R 0, D1L 0, RR 0
+        fm.writeReg(0x28, 0x00);
+        fm.writeReg(0x30, 0x00);
+        fm.writeReg(0x38, 0x44); // F-number 4096, block 1: key code 6, no rate key scaling, period 1024 samples
+        fm.writeReg(0x08, 0x18);
+        constexpr int win = 5 * 1024;
+        const double winSecs = win / pss480::YM3420Fm::kSampleRateHz;
+        auto windowRms = [&] {
+            double e = 0.0;
+            for (int i = 0; i < win; ++i) {
+                float l = 0.0f, r = 0.0f;
+                fm.stepSample(l, r);
+                e += double(l) * l;
+            }
+            return std::sqrt(e / win);
+        };
+        windowRms();
+        const double held = windowRms();
+        fm.writeReg(0x08, 0x00);
+        double t60 = 0.0;
+        while (t60 < 300.0 && windowRms() > held * 1e-3) t60 += winSecs;
+        std::printf("  release rate 0 falls 60 dB after %.1f s; tail %.1f s\n", t60, proc.getTailLengthSeconds());
+        if (held <= 0.0 || t60 < 130.0 || t60 > proc.getTailLengthSeconds()) {
+            std::printf("UI TEST FAIL: the tail does not cover the slowest release\n");
+            return 1;
+        }
+    }
+
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");
     return 0;
 }
