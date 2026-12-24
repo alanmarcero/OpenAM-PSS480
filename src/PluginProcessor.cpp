@@ -440,7 +440,8 @@ bool OpenPSS480AudioProcessor::autoDiscoverAndLoadRoms() {
     for (const auto& dir : searchDirs) {
         if (!dir.isDirectory()) continue;
         juce::Array<juce::File> bins;
-        dir.findChildFiles(bins, juce::File::findFiles, true, "*pss480*.bin;*xe418*.bin;*xe402*.bin");
+        // Search only the top level: the working directory of a host started from Finder is "/".
+        dir.findChildFiles(bins, juce::File::findFiles, false, "*pss480*.bin;*xe418*.bin;*xe402*.bin");
         for (const auto& b : bins) {
             juce::String msg;
             if (!pgmLoaded_.load(std::memory_order_relaxed) && b.getSize() == static_cast<int64_t>(pss480::PSS480Board::kPgmRomSize))

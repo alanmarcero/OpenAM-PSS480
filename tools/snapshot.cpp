@@ -1034,6 +1034,42 @@ int runUiAndWheelSelfTests() {
         }
     }
 
+    // 6n. A ROM loads from each folder that the README lists, but not from a subfolder.
+    if (!proc.hasProgramRom()) {
+        const auto docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        const auto cwd = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("pss480_rom_search");
+        const auto oldCwd = juce::File::getCurrentWorkingDirectory();
+        const juce::File folders[] = { cwd.getChildFile("sub"),
+                                       docs.getChildFile("OpenAM-PSS480").getChildFile("ROMs"),
+                                       docs.getChildFile("OpenPSS480").getChildFile("ROMs"),
+                                       juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
+                                       juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(),
+                                       cwd };
+        std::vector<uint8_t> pgm(pss480::PSS480Board::kPgmRomSize, 0xEA);
+        pgm[0] = 0x4C; pgm[1] = 0x00; pgm[2] = 0x80; // JMP $8000
+        pgm[0x7FFC] = 0x00; pgm[0x7FFD] = 0x80;
+        cwd.createDirectory();
+        cwd.setAsCurrentWorkingDirectory();
+        juce::String loaded;
+        for (const auto& dir : folders) {
+            juce::Array<juce::File> made;
+            for (auto d = dir; !d.isDirectory(); d = d.getParentDirectory()) made.add(d);
+            dir.createDirectory();
+            const auto rom = dir.getChildFile("pss480_pss580_pgm_xe418c00.bin");
+            rom.replaceWithData(pgm.data(), pgm.size());
+            loaded << (OpenPSS480AudioProcessor().hasProgramRom() ? "1" : "0");
+            rom.deleteFile();
+            for (const auto& d : made) d.deleteFile();
+        }
+        oldCwd.setAsCurrentWorkingDirectory();
+        cwd.deleteRecursively();
+        std::printf("  ROM search, a working-directory subfolder and then the five listed folders: %s\n", loaded.toRawUTF8());
+        if (loaded != "011111") {
+            std::printf("UI TEST FAIL: the ROM search must read the listed folders and skip their subfolders\n");
+            return 1;
+        }
+    }
+
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");
     return 0;
 }
