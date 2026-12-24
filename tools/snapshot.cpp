@@ -122,7 +122,7 @@ int renderDemoUiSnapshots() {
     const bool okHero = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png");
     const bool okPrev = saveComponentPng(*ed, "docs/screenshots/preview.png");
 
-    // 2. Digital Synthesizer Edit Shot: Voice 73 Synth Brass 2 + 6.07 WAVE/FB + Vibrato + Sustain + Symphonic
+    // 2. Digital Synthesizer Edit Shot: Voice 73 Classic Guitar + 6.07 WAVE/FB + Vibrato + Sustain + Symphonic
     OpenPSS480AudioProcessor::Telemetry edit{};
     edit.pgmLoaded = true;
     edit.waveLoaded = true;
@@ -1182,11 +1182,16 @@ int main(int argc, char** argv) {
         pumpBlocks(12);
     };
 
+    // Run the editor timer, which refreshes the panel and the toolbar.
+    auto runEditorTimer = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(100); };
+
     std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
         static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
     ed->setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
 
     // 1. Hero & Preview Shot: Voice 00 (Synth Brass) + Stereo Symphonic ON + live Cmaj9 chord
+    proc.selectVoiceByNumber(0);
+    pumpBlocks(10);
     pressBtn(6, 4);
     proc.setKeyboardNote(48, true);
     proc.setKeyboardNote(60, true);
@@ -1194,11 +1199,11 @@ int main(int argc, char** argv) {
     proc.setKeyboardNote(67, true);
     proc.setKeyboardNote(71, true);
     pumpBlocks(14);
-    ed->panel().refreshTelemetry();
+    runEditorTimer();
     const bool ok1 = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png")
                   && saveComponentPng(*ed, "docs/screenshots/preview.png");
 
-    // 2. Digital Synthesizer Edit Shot: Voice 73 (Synth Brass 2) + WAVE/FB parameter (6.0x) + Vibrato + Sustain
+    // 2. Digital Synthesizer Edit Shot: Voice 73 (Classic Guitar) + WAVE/FB parameter (6.0x) + Vibrato + Sustain
     proc.setKeyboardNote(48, false);
     proc.setKeyboardNote(60, false);
     proc.setKeyboardNote(64, false);
@@ -1216,7 +1221,7 @@ int main(int argc, char** argv) {
     proc.setKeyboardNote(69, true);
     proc.setKeyboardNote(72, true);
     pumpBlocks(12);
-    ed->panel().refreshTelemetry();
+    runEditorTimer();
     const bool ok2 = saveComponentPng(*ed, "docs/screenshots/pss480-synth-edit.png");
 
     // 3. Rhythm & Demo Live Shot: Built-in 1988 Demo Song running with Tempo LED + RYP7 PCM drums
@@ -1241,7 +1246,7 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    ed->panel().refreshTelemetry();
+    runEditorTimer();
     const bool ok3 = saveComponentPng(*ed, "docs/screenshots/pss480-rhythm-live.png");
 
     ed.reset();
