@@ -894,6 +894,14 @@ int runUiAndWheelSelfTests() {
         }
     }
 
+    // 6i. Validators must not write the last-session file.
+    for (const char* exe : { "auval", "auvaltool", "pluginval", "vst3plugintesthost" }) {
+        if (!suite::LastSessionState::isPluginHelperProcessName(exe)) {
+            std::printf("UI TEST FAIL: LastSessionState runs inside %s\n", exe);
+            return 1;
+        }
+    }
+
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");
     return 0;
 }
