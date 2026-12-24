@@ -110,7 +110,7 @@ int renderDemoUiSnapshots() {
     hero.latches[4] = kSegDigit[0];                              // '0'
     hero.latches[8] = 0x20;                                      // ABC OFF
     hero.latches[10] = 0x10;                                     // Stereo Symphonic LED
-    hero.latches[11] = 0x04;                                     // Accomp ON
+    hero.latches[11] = 0x04;                                     // SYNCHRO BREAK on
     const int heroNotes[5] = { 48, 60, 64, 67, 71 };
     for (int i = 0; i < 5; ++i) {
         hero.activeKeys[heroNotes[i] - 36] = true;
@@ -176,7 +176,7 @@ int renderDemoUiSnapshots() {
     live.latches[4] = kSegDigit[4];                              // '4'
     live.latches[8] = 0x40;                                      // Single Finger ABC
     live.latches[10] = 0x10;                                     // Symphonic
-    live.latches[11] = 0x04;                                     // Accomp ON
+    live.latches[11] = 0x04;                                     // SYNCHRO BREAK on
     const int fmNotes[4] = { 43, 55, 59, 64 };
     for (int i = 0; i < 4; ++i) {
         setMidiNoteFmVoice(live.fmVoices[i + 8], fmNotes[i], 0, 0, 1, 1, 22, 20, 4, 0.80f, 0.86f);

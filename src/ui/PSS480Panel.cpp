@@ -796,7 +796,7 @@ void PSS480Panel::buildButtons() {
         addBtn(sx + 0 * (w4 + gap), by, w4, bh, "NORMAL",   "ABC OFF",  ButtonKind::PanelMatrix, CapStyle::LightGrey, 0, 5, 8,  0x20, false, IconGlyph::None, true, capH);
         addBtn(sx + 1 * (w4 + gap), by, w4, bh, "SINGLE",   "FINGER",   ButtonKind::PanelMatrix, CapStyle::LightGrey, 0, 6, 8,  0x40, false, IconGlyph::None, true, capH);
         addBtn(sx + 2 * (w4 + gap), by, w4, bh, "FINGERED", "CHORD",    ButtonKind::PanelMatrix, CapStyle::LightGrey, 0, 7, 8,  0x80, false, IconGlyph::None, true, capH);
-        addBtn(sx + 3 * (w4 + gap), by, w4, bh, "ACCOMP",   "ON / OFF", ButtonKind::PanelMatrix, CapStyle::MintTeal,  7, 7, 11, 0x04, false, IconGlyph::None, true, capH);
+        addBtn(sx + 3 * (w4 + gap), by, w4, bh, "SYNC BREAK", "ON / OFF", ButtonKind::PanelMatrix, CapStyle::LightGrey, 7, 7, 11, 0x04, false, IconGlyph::None, true, capH);
     }
 
     // RHYTHM CONTROL (Signature PSS-480 Coral-Red, Light-Grey, Golden-Yellow molded bar caps)
