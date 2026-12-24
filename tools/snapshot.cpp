@@ -615,6 +615,7 @@ int runUiAndWheelSelfTests() {
             std::function<void(juce::Component&)> collect = [&](juce::Component& c) {
                 if (auto* label = dynamic_cast<juce::Label*>(&c)) texts.add(label->getText());
                 if (auto* button = dynamic_cast<juce::Button*>(&c)) texts.add(button->getButtonText());
+                if (auto* editor = dynamic_cast<juce::TextEditor*>(&c)) texts.add(editor->getText());
                 if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c)) {
                     texts.addArray(tabs->getTabNames());
                     for (int i = 0; i < tabs->getNumTabs(); ++i) collect(*tabs->getTabContentComponent(i));
@@ -640,6 +641,24 @@ int runUiAndWheelSelfTests() {
             }
             if (texts.contains("Save CC Profile") || texts.contains("Load CC Profile")) {
                 std::printf("UI TEST FAIL: Extended Settings shows CC profile buttons that have no callback\n");
+                return 1;
+            }
+            // The editor accepts every file type that the Guide tells the user to drop.
+            int dropTypes = 0;
+            for (const auto& text : texts) {
+                const auto dropLine = text.fromFirstOccurrenceOf("- Drag & Drop", false, false).upToFirstOccurrenceOf("\n", false, false);
+                for (const auto& token : juce::StringArray::fromTokens(dropLine, " ,()", "")) {
+                    if (!token.startsWithChar('.'))
+                        continue;
+                    ++dropTypes;
+                    if (!ed2->isInterestedInFileDrag({ "file" + token })) {
+                        std::printf("UI TEST FAIL: the Guide lists %s for drag and drop, but the editor rejects it\n", token.toRawUTF8());
+                        return 1;
+                    }
+                }
+            }
+            if (dropTypes == 0) {
+                std::printf("UI TEST FAIL: the Guide lists no drag-and-drop file types\n");
                 return 1;
             }
         }
