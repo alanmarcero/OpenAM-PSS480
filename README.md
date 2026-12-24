@@ -50,7 +50,7 @@ Digital Synthesizer edit mode (`Voice 73 Classic Guitar`, `6.07 F.B. LEVEL`, Vib
 
 ![OpenAM-PSS480 Digital Synthesizer edit mode](docs/screenshots/pss480-synth-edit.png)
 
-Built-in 1988 Demo Song and RYP7 stereo PCM drums live (`124 BPM`, `RIM` + `CHH` active, live FM keyboard tracking):
+Built-in 1988 Demo Song and RYP7 stereo PCM drums live (`124 BPM`, `KICK` + `CHH` active, live FM keyboard tracking):
 
 ![OpenAM-PSS480 rhythm and demo song live](docs/screenshots/pss480-rhythm-live.png)
 
