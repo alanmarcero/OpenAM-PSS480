@@ -406,13 +406,21 @@ int runUiAndWheelSelfTests() {
         }
 
         // 5g. Host destroys editor while async VOICES PopupMenu is open -> destructor itself must dismiss menu
+        const int modalsBefore = juce::ModalComponentManager::getInstance()->getNumModalComponents();
         ed.reset(static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
         ed->focusLost(juce::Component::focusChangedByMouseClick);
         ed->panel().mouseDown(makeMouseEvent(ed->panel(), { 580.0f, 18.0f })); // VOICES async PopupMenu
         ed.reset();
-        // Wait past JUCE's ~150 ms PopupMenu::Window fade-out timer before asserting activeMenuWindows is empty.
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(450);
-        if (juce::PopupMenu::dismissAllActiveMenus()) {
+        // Pump across multiple slices so macOS CFRunLoop / ModalComponentManager completes ~MenuWindow cleanup.
+        for (int i = 0; i < 15; ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        for (int waitMs = 750; waitMs < 2500; waitMs += 50) {
+            if (juce::ModalComponentManager::getInstance()->getNumModalComponents() <= modalsBefore)
+                break;
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        }
+        if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > modalsBefore
+            || juce::PopupMenu::dismissAllActiveMenus()) {
             std::printf("UI TEST FAIL: destroying editor left an orphaned async PopupMenu alive\n");
             return 1;
         }
