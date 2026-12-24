@@ -845,6 +845,33 @@ void testDspRegressionsNoRom() {
         CHECK(maxChange == 0.0f && loudPeak <= std::pow(10.0f, lim.ceilingDb() * 0.05f),
               "SoftClip must pass -6 dBFS unchanged (change=%.6f) and stay under the ceiling (peak=%.4f)", maxChange, loudPeak);
     }
+
+    // SUITE-020: an FM level change ramps over 5 ms instead of stepping.
+    {
+        PSS480Board b;
+        b.loadProgramRom(ultraRom.data(), ultraRom.size());
+        b.setAnalogFilterEnabled(false);
+        b.setDrumMix(0.0f);
+        b.reset(false);
+        auto fmRms = [&](int n) {
+            double e = 0.0;
+            for (int i = 0; i < n; ++i) {
+                float mL = 0, mR = 0, fL = 0, fR = 0, dL = 0, dR = 0;
+                b.stepNativeSampleSplit(mL, mR, fL, fR, dL, dR);
+                e += double(fL) * fL;
+            }
+            return std::sqrt(e / n);
+        };
+        fmRms(4096);
+        const double before = fmRms(64);
+        b.setFmMix(0.0f);
+        const double first = fmRms(64);
+        fmRms(512);
+        const double after = fmRms(64);
+        std::printf("  FM level 1 -> 0: before=%.4f first 64 samples=%.4f after 10 ms=%.4f\n", before, first, after);
+        CHECK(first > 0.5 * before && after < 0.05 * before,
+              "FM level must ramp to 0 over 5 ms (before=%.4f first=%.4f after=%.4f)", before, first, after);
+    }
     std::printf("  DSP regressions test complete.\n");
 }
 

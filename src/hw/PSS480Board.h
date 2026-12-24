@@ -74,9 +74,9 @@ public:
     uint8_t pitchWheel() const { return pitchWheel_; }
 
     // User-tunable analog mix controls (post-DAC)
-    void setMasterGain(float gain) { masterGain_ = gain; }
-    void setFmMix(float gain) { fmMix_ = gain; }
-    void setDrumMix(float gain) { drumMix_ = gain; }
+    void setMasterGain(float gain) { masterGain_ = gain; masterRamp_.moveTo(gain); }
+    void setFmMix(float gain) { fmMix_ = gain; fmRamp_.moveTo(gain); }
+    void setDrumMix(float gain) { drumMix_ = gain; drumRamp_.moveTo(gain); }
     void setAnalogFilterEnabled(bool on) { analogFilterEnabled_ = on; }
     float masterGain() const { return masterGain_; }
     float fmMix() const { return fmMix_; }
@@ -226,13 +226,30 @@ private:
     int   chorusWritePos_ = 0;
     float chorusLfoPhase_ = 0.0f;
     float chorusWetMix_   = 0.0f;
+    // Moves a gain to a new target over 5 ms (286 samples at the YM3420 rate).
+    struct GainRamp {
+        float cur = 0.0f;
+        float target = 0.0f;
+        float step = 0.0f;
+        int left = 0;
+        void jumpTo(float want) { cur = target = want; left = 0; }
+        void moveTo(float want) {
+            if (want == target)
+                return;
+            target = want;
+            step = (target - cur) / 286.0f;
+            left = 286;
+        }
+        float next() {
+            if (left > 0)
+                cur = (--left > 0) ? (cur + step) : target;
+            return cur;
+        }
+    };
     float masterGain_ = 0.90f;
-    float masterGainCur_ = -1.0f;
-    float masterGainTarget_ = 0.90f;
-    float masterGainStep_ = 0.0f;
-    int   masterGainLeft_ = 0;
     float fmMix_      = 1.00f;
     float drumMix_    = 1.00f;
+    GainRamp masterRamp_, fmRamp_, drumRamp_;
     bool  analogFilterEnabled_ = true;
 
     // Live oscilloscope ring buffer
