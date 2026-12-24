@@ -346,37 +346,37 @@ private:
             y += 28;
         }
 
-        auto *saveProf = new juce::TextButton("Save CC Profile");
-        saveProf->setBounds(12, y, 120, 24);
-        saveProf->onClick = [this]() {
-            if (!cb_.onSaveCcProfile)
-                return;
-            fileChooser_ = std::make_unique<juce::FileChooser>("Save CC Controller Profile",
-                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.oamcc");
-            fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser &fc) {
-                    const auto f = fc.getResult();
-                    if (f != juce::File() && cb_.onSaveCcProfile)
-                        cb_.onSaveCcProfile(f);
-                });
-        };
-        page->addAndMakeVisible(saveProf);
+        if (cb_.onSaveCcProfile) {
+            auto *saveProf = new juce::TextButton("Save CC Profile");
+            saveProf->setBounds(12, y, 120, 24);
+            saveProf->onClick = [this]() {
+                fileChooser_ = std::make_unique<juce::FileChooser>("Save CC Controller Profile",
+                    juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.oamcc");
+                fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                    [this](const juce::FileChooser &fc) {
+                        const auto f = fc.getResult();
+                        if (f != juce::File() && cb_.onSaveCcProfile)
+                            cb_.onSaveCcProfile(f);
+                    });
+            };
+            page->addAndMakeVisible(saveProf);
+        }
 
-        auto *loadProf = new juce::TextButton("Load CC Profile");
-        loadProf->setBounds(140, y, 120, 24);
-        loadProf->onClick = [this]() {
-            if (!cb_.onLoadCcProfile)
-                return;
-            fileChooser_ = std::make_unique<juce::FileChooser>("Load CC Controller Profile",
-                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.oamcc");
-            fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser &fc) {
-                    const auto f = fc.getResult();
-                    if (f.existsAsFile() && cb_.onLoadCcProfile)
-                        cb_.onLoadCcProfile(f);
-                });
-        };
-        page->addAndMakeVisible(loadProf);
+        if (cb_.onLoadCcProfile) {
+            auto *loadProf = new juce::TextButton("Load CC Profile");
+            loadProf->setBounds(140, y, 120, 24);
+            loadProf->onClick = [this]() {
+                fileChooser_ = std::make_unique<juce::FileChooser>("Load CC Controller Profile",
+                    juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.oamcc");
+                fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [this](const juce::FileChooser &fc) {
+                        const auto f = fc.getResult();
+                        if (f.existsAsFile() && cb_.onLoadCcProfile)
+                            cb_.onLoadCcProfile(f);
+                    });
+            };
+            page->addAndMakeVisible(loadProf);
+        }
 
         // Right column: 8 Macro Knobs + Active CC summary
         const int rx = 360;
