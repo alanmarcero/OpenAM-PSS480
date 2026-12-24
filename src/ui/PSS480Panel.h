@@ -151,6 +151,7 @@ private:
 
     // Pre-rendered matte ABS chassis, horizontal speaker louvers, and static silkscreen graphics
     juce::Image chassisCache_;
+    float chassisScale_ = 0.0f;
 
     std::vector<TactileButton> buttons_;
     std::vector<KeyRect> whiteKeys_;
@@ -222,7 +223,7 @@ private:
     juce::Font makeSemiFont(float height) const;
     juce::Font makeLogoFont(float height) const;
 
-    void buildChassisCache();
+    void buildChassisCache(float scale);
     void buildLayout();
     void buildButtons();
     void buildKeyboardGeometry();
