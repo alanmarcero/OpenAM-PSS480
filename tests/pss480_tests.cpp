@@ -3,6 +3,7 @@
 #include "hw/PSS480Board.h"
 #include "hw/YM3419Ryp7.h"
 #include "hw/YM3420Fm.h"
+#include "suite/SafetyLimiter.h"
 
 #include <algorithm>
 #include <array>
@@ -821,6 +822,28 @@ void testDspRegressionsNoRom() {
         CHECK(cliffIt == windowsDb.end() && spikeIt == windowsDb.end() && tailWindows >= 5,
               "YM3420 TL=28 release must decay smoothly through <-60 dB without truncation cliff (tailWins=%lld)",
               static_cast<long long>(tailWindows));
+    }
+    {
+        // SoftClip passes a -6 dBFS sine unchanged and holds a +6 dBFS sine under the ceiling.
+        suite::SafetyLimiter lim;
+        lim.prepare(48000.0);
+        lim.setMode(suite::SafetyLimiter::Mode::SoftClip);
+        std::vector<float> quiet(4800), loud(4800);
+        for (size_t i = 0; i < quiet.size(); ++i) {
+            quiet[i] = 0.5f * static_cast<float>(std::sin(2.0 * 3.141592653589793 * 1000.0 * static_cast<double>(i) / 48000.0));
+            loud[i] = 4.0f * quiet[i];
+        }
+        const std::vector<float> quietIn = quiet;
+        lim.process(quiet.data(), quiet.data(), static_cast<int>(quiet.size()));
+        lim.process(loud.data(), loud.data(), static_cast<int>(loud.size()));
+        float maxChange = 0.0f, loudPeak = 0.0f;
+        for (size_t i = 0; i < quiet.size(); ++i) {
+            maxChange = std::max(maxChange, std::fabs(quiet[i] - quietIn[i]));
+            loudPeak = std::max(loudPeak, std::fabs(loud[i]));
+        }
+        std::printf("  SoftClip: -6 dBFS max change=%.6f, +6 dBFS peak=%.4f\n", maxChange, loudPeak);
+        CHECK(maxChange == 0.0f && loudPeak <= std::pow(10.0f, lim.ceilingDb() * 0.05f),
+              "SoftClip must pass -6 dBFS unchanged (change=%.6f) and stay under the ceiling (peak=%.4f)", maxChange, loudPeak);
     }
     std::printf("  DSP regressions test complete.\n");
 }
