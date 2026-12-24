@@ -776,10 +776,10 @@ void PSS480Panel::buildButtons() {
 
         addBtn(sx,              284.0f, w2, h, "VIBRATO",   "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 0, 10, 0x01);
         addBtn(sx + w2 + gapX,  284.0f, w2, h, "SUSTAIN",   "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 1, 10, 0x02);
-        addBtn(sx,              319.0f, w2, h, "DUET",      "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 2, 10, 0x04);
+        addBtn(sx,              319.0f, w2, h, "REVERB",    "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 2, 10, 0x04);
         addBtn(sx + w2 + gapX,  319.0f, w2, h, "PORTA",     "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 3, 10, 0x08);
         addBtn(sx,              354.0f, w2, h, "SYMPHONIC", "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 4, -2, 0x01);
-        addBtn(sx + w2 + gapX,  354.0f, w2, h, "HARMONY",   "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 5, 10, 0x20);
+        addBtn(sx + w2 + gapX,  354.0f, w2, h, "DUET",      "", ButtonKind::PanelMatrix, CapStyle::EffectSwitch, 6, 5, 10, 0x20);
     }
 
     // --- Zone 2: Full-Width Middle-Lower Control Deck (y = 406..512) ---
