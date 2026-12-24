@@ -596,6 +596,36 @@ int runUiAndWheelSelfTests() {
         ed2->setBrowserOverlayVisible(true);
         ed2->setBrowserOverlayVisible(false);
         ed2->setSettingsOverlayVisible(true);
+        {
+            // Extended Settings shows no control for a setting that the plugin never reads.
+            juce::StringArray texts;
+            std::function<void(juce::Component&)> collect = [&](juce::Component& c) {
+                if (auto* label = dynamic_cast<juce::Label*>(&c)) texts.add(label->getText());
+                if (auto* button = dynamic_cast<juce::Button*>(&c)) texts.add(button->getButtonText());
+                if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c)) {
+                    texts.addArray(tabs->getTabNames());
+                    for (int i = 0; i < tabs->getNumTabs(); ++i) collect(*tabs->getTabContentComponent(i));
+                }
+                for (auto* child : c.getChildren()) collect(*child);
+            };
+            for (auto* child : ed2->getChildren())
+                if (auto* dialog = dynamic_cast<suite::ExtendedSettingsDialog*>(child)) collect(*dialog);
+            const juce::StringArray unread{ "Realtime Quality:", "Offline Render Quality:", "HW Safety Buffer:",
+                "CPU Multicore Processing", "OpenGL UI Acceleration (restart editor)", "Aftertouch Curve:",
+                "Pitch Bend Override:", "Enable MPE (Per-Note Bend / Slide CC74 / Pressure)", "Assignable Macros (1-8):",
+                "Master A4 (Hz):", "Fine Tune (cents):", "Polyphony Limit (0=Def):", "Vintage Drift:", "Stereo Voice Spread:",
+                "Voice Steal Priority:", "Mono Note Priority:", "Authentic Hardware DAC Character", "Show On-Screen Keyboard",
+                "Post-FX" };
+            const auto shown = std::find_if(unread.begin(), unread.end(), [&](const juce::String& t) { return texts.contains(t); });
+            if (shown != unread.end()) {
+                std::printf("UI TEST FAIL: Extended Settings shows the unread setting \"%s\"\n", shown->toRawUTF8());
+                return 1;
+            }
+            if (!texts.contains("Velocity Curve:")) {
+                std::printf("UI TEST FAIL: Extended Settings walk found no MIDI tab controls\n");
+                return 1;
+            }
+        }
         ed2->setSettingsOverlayVisible(false);
         ed2->setFmEditorOverlayVisible(true);
         ed2->setFmEditorOverlayVisible(false);
