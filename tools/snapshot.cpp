@@ -425,6 +425,42 @@ int runUiAndWheelSelfTests() {
             std::printf("UI TEST FAIL: destroying editor left an orphaned async PopupMenu alive\n");
             return 1;
         }
+
+        // 5h. A right-click or Alt-click on a panel slider opens the menu and keeps the value.
+        ed.reset(static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        int sliders = 0;
+        for (auto* child : ed->panel().getChildren()) {
+            auto* slider = dynamic_cast<juce::Slider*>(child);
+            if (slider == nullptr)
+                continue;
+            ++sliders;
+            for (const int mods : { int(juce::ModifierKeys::rightButtonModifier),
+                                    juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier }) {
+                slider->setValue(slider->proportionOfLengthToValue(0.3), juce::sendNotificationSync);
+                const double before = slider->getValue();
+                const juce::Point<float> pos(slider->getWidth() * 0.9f, slider->getHeight() * 0.5f);
+                const auto now = juce::Time::getCurrentTime();
+                const juce::MouseEvent e(juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys(mods),
+                                         juce::MouseInputSource::defaultPressure,
+                                         juce::MouseInputSource::defaultOrientation,
+                                         juce::MouseInputSource::defaultRotation,
+                                         juce::MouseInputSource::defaultTiltX,
+                                         juce::MouseInputSource::defaultTiltY,
+                                         slider, slider, now, pos, now, 1, false);
+                slider->mouseDown(e);
+                slider->mouseUp(e);
+                if (std::abs(slider->getValue() - before) > 1e-6) {
+                    std::printf("UI TEST FAIL: menu click changed \"%s\" from %.3f to %.3f\n",
+                                slider->getTitle().toRawUTF8(), before, slider->getValue());
+                    return 1;
+                }
+            }
+        }
+        ed.reset();
+        if (sliders < 3) {
+            std::printf("UI TEST FAIL: found %d panel sliders, expected 3\n", sliders);
+            return 1;
+        }
     }
 
     // 6. Phase 0-3 Suite Regression Checks (v2/v1 state, multi-bus, MidiOutFramer, SysEx/MIDI export, QWERTY, overlays)

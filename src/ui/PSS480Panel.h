@@ -4,9 +4,33 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <array>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace pss480ui {
+
+// Skips the widget's own handling of a right-click or Alt-click.
+// ControlMouseListener opens the parameter menu for that click.
+template <typename Widget>
+class MenuClickGuard final : public Widget {
+public:
+    void mouseDown(const juce::MouseEvent& e) override {
+        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        if (!menuClick_) Widget::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!menuClick_) Widget::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (!std::exchange(menuClick_, false)) Widget::mouseUp(e);
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if (!e.mods.isPopupMenu() && !e.mods.isAltDown()) Widget::mouseDoubleClick(e);
+    }
+
+private:
+    bool menuClick_ = false;
+};
 
 class PSS480Panel : public juce::Component {
 public:
@@ -186,10 +210,10 @@ private:
 
     bool scrollWheelEnabled_ = true;
     HardwareSliderLookAndFeel sliderLaf_;
-    juce::Slider masterSlider_;
-    juce::Slider fmSlider_;
-    juce::Slider drumSlider_;
-    juce::ToggleButton lpfSwitch_;
+    MenuClickGuard<juce::Slider> masterSlider_;
+    MenuClickGuard<juce::Slider> fmSlider_;
+    MenuClickGuard<juce::Slider> drumSlider_;
+    MenuClickGuard<juce::ToggleButton> lpfSwitch_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> fmAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> drumAttach_;
