@@ -83,11 +83,11 @@ inline char decode7SegChar(uint8_t seg) {
     case 0x7F: return '8';
     case 0x6F: case 0x67: return '9';
     case 0x40: return '-';
-    case 0x77: return 'A';
+    case 0x77: case 0x5F: return 'A';
     case 0x7C: return 'b';
     case 0x39: case 0x58: return 'C';
     case 0x5E: return 'd';
-    case 0x79: return 'E';
+    case 0x79: case 0x7B: return 'E';
     case 0x71: return 'F';
     default:   return '?';
     }
