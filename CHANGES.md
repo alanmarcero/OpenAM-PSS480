@@ -1,5 +1,18 @@
 # OpenAM-PSS480 changes
 
+## 1.2.6
+- The EFFECT buttons that switch REVERB and DUET carry those names. They read DUET and HARMONY.
+- RHYTHM CONTROL reads SYNC START / ENDING and INTRO/FILL 1, 2 and 3. The third INTRO/FILL button read ENDING, but it starts an intro or plays a fill in; the ending comes from SYNC START while the rhythm plays.
+- Parameters 4/5 and 6 read FREQUENCY and F.B. LEVEL on the panel, in the display readout and in the FM editor. They read SPECTRUM and WAVE.
+- The MIDI buttons read MIDI MODE and TRANSMIT CH. They read MIDI CH and MIDI CTL, and MIDI CH followed by + selects MIDI mode 99, in which the keyboard makes no sound. The display readout names b, C, d and E as MELODY VOLUME, MIDI MODE, RECEIVE CH FILTER and TRANSMIT CHANNEL.
+- The TUNING and TRANSMIT CH indicators light while their parameter is selected, and the display readout names them. They stayed dark, and the readout said DIGITAL SYNTH EDIT.
+- The button labeled ACCOMP ON / OFF reads SYNC BREAK, on a light-grey cap. It switches SYNCHRO BREAK, which stops the rhythm while the percussion keys play; it never switched the accompaniment.
+- The percussion key names sit over the keys that play them: RIM, SNR, CHH, OHH, CRASH and RIDE over E5 to C6. RIM sat over D5, a melody key, and three other keys carried the names of other drums.
+- The drum monitor names each pad by the drum the firmware plays on it: KICK, SNR, RIM, CHH, OHH, RIDE, CRASH, TOM H and TOM L. A bass drum lit RIM, a rim shot lit COWB, a crash cymbal lit CLAP, TOM LOW lit KICK and TOM HI lit TOM L. The pads for the two waves the firmware never plays read WAVE 6 and WAVE 7.
+- The panel's printed graphics (logo, chip line and section headers) render at the display's pixel scale, so they stay sharp at editor scales above 100% and on high-density displays.
+- Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
+- The README and the screenshots show the corrected labels.
+
 ## 1.2.5
 - With no ROM installed, the plugin opens at once. It searches the documented ROM folders without walking their subfolders (it took 28.9 s with a large working folder). A ROM inside a subfolder of those folders no longer loads.
 - The mod wheel sends CC 1 only for a new value, at most every 10 ms, and host CC 1 goes through the same gate, so a mod wheel ramp no longer mutes the held note.
