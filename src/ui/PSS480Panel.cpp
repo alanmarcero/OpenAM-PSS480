@@ -2059,7 +2059,7 @@ void PSS480Panel::drawRyp7Matrix(juce::Graphics& g, juce::Rectangle<float> r) co
     const float cw = (r.getWidth() - 14.0f - gap * 3.0f) / 4.0f;
     const float ch = 23.0f;
 
-    static constexpr int kPadOrder[11] = { 9, 1, 0, 5, 2, 3, 4, 10, 6, 7, 8 };
+    static constexpr int kPadOrder[11] = { 0, 1, 10, 6, 2, 3, 4, 5, 8, 9, 7 };
     const juce::Colour rowCols[3] = { kPssGold, kPssMint, kPssCoral };
     for (int idx = 0; idx < 11; ++idx) {
         const int waveIdx = kPadOrder[idx];
