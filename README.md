@@ -21,6 +21,7 @@ On startup, OpenAM-PSS480 automatically searches:
 1. `<Documents>/OpenAM-PSS480/ROMs/` (and legacy `<Documents>/OpenPSS480/ROMs/`)
 2. `<Downloads>/`
 3. The plugin/executable directory
+4. The current working directory
 
 You can also click **LOAD ROM** in the top bar or drag and drop a `.zip`, `.bin`, or `.syx` file directly onto the plugin window.
 
