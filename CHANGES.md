@@ -1,5 +1,8 @@
 # OpenAM-PSS480 changes
 
+## 1.2.7
+- Headless UI verification runs against an isolated scratch home directory during tests.
+
 ## 1.2.6
 - The EFFECT buttons that switch REVERB and DUET carry those names. They read DUET and HARMONY.
 - RHYTHM CONTROL reads SYNC START / ENDING and INTRO/FILL 1, 2 and 3. The third INTRO/FILL button read ENDING, but it starts an intro or plays a fill in; the ending comes from SYNC START while the rhythm plays.
