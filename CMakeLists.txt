@@ -150,5 +150,7 @@ if(PSS480_BUILD_PLUGIN)
             juce::juce_gui_extra
             juce::juce_recommended_config_flags)
         add_test(NAME pss480_ui_suite_checks COMMAND OpenPSS480Shot --test-ui)
+        set_tests_properties(pss480_ui_suite_checks PROPERTIES ENVIRONMENT
+            "HOME=${CMAKE_CURRENT_BINARY_DIR}/test_home;CFFIXED_USER_HOME=${CMAKE_CURRENT_BINARY_DIR}/test_home")
     endif()
 endif()
