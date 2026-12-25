@@ -1,5 +1,8 @@
 # OpenAM-PSS480 changes
 
+## 1.2.8
+- Reserve a 16 MB stack for OpenPSS480Shot on MSVC so UI and ROM-search suite checks run without overflowing the default 1 MB Windows stack.
+
 ## 1.2.7
 - Headless UI verification runs against an isolated scratch home directory during tests.
 
