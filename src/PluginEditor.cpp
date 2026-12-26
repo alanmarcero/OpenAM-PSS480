@@ -42,16 +42,22 @@ constexpr FmParamBtnDef kFmParamDefs[6] = {
 // ============================================================================
 Pss480FmEditorOverlay::Pss480FmEditorOverlay(OpenPSS480AudioProcessor& proc, std::function<void()> onClose)
     : proc_(proc), onClose_(std::move(onClose)) {
+    closeBtn_.setTooltip("Close YM3420 2-Op FM Editor (Esc)");
     closeBtn_.onClick = [this] { if (onClose_) onClose_(); };
     addAndMakeVisible(closeBtn_);
 
     for (size_t i = 0; i < paramBtns_.size(); ++i) {
         paramBtns_[i].setButtonText(kFmParamDefs[i].label);
+        paramBtns_[i].setTooltip(juce::String("Select ") + kFmParamDefs[i].label + " FM parameter for editing");
         paramBtns_[i].onClick = [this, i] {
             proc_.pressPanelButtonPulse(kFmParamDefs[i].row, kFmParamDefs[i].col, 65);
         };
         addAndMakeVisible(paramBtns_[i]);
     }
+    valDownBtn_.setTooltip("Decrement active FM parameter value");
+    valUpBtn_.setTooltip("Increment active FM parameter value");
+    valResetBtn_.setTooltip("Reset active FM parameter to voice default");
+    auditionBtn_.setTooltip("Audition Cmaj9 test chord");
     valDownBtn_.onClick = [this] { proc_.pressKeyMatrixPulse(10, 7, 130); };
     valUpBtn_.onClick = [this] { proc_.pressKeyMatrixPulse(10, 6, 130); };
     valResetBtn_.onClick = [this] {
@@ -66,6 +72,7 @@ Pss480FmEditorOverlay::Pss480FmEditorOverlay(OpenPSS480AudioProcessor& proc, std
 
     for (size_t i = 0; i < storeBtns_.size(); ++i) {
         storeBtns_[i].setButtonText("STORE B" + juce::String(int(i + 1)));
+        storeBtns_[i].setTooltip("Store current edited FM voice to User Bank " + juce::String(int(i + 1)));
         storeBtns_[i].onClick = [this, i] { proc_.triggerStoreToBank(int(i)); };
         addAndMakeVisible(storeBtns_[i]);
     }
@@ -191,7 +198,11 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
     cb.onRedo = [this] { processor_.performRedo(); };
     cb.onSelectAb = [this](int slot) { processor_.selectAbSlot(slot); };
     cb.onCopyAb = [this] { processor_.copyActiveAbSlot(); };
-    cb.onPanic = [this] { processor_.allNotesOff(); };
+    cb.onPanic = [this] {
+        panel_.setPortamentoHeld(false);
+        releaseAllQwertyNotes();
+        processor_.allNotesOff();
+    };
     cb.onMasterVolumeChanged = [this](float db) {
         auto s = processor_.getExtendedSettings();
         s.rt.masterVolumeDb = db;
@@ -226,6 +237,7 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
     cb.onOpenSettings = [this] { toggleExtendedSettingsOverlay(); };
 
     suiteToolbar_ = std::make_unique<suite::SuiteToolbar>(std::move(cb), true, true, false);
+    suiteToolbar_->setPostFxTooltip("Toggle YM3420 2-Op FM & Digital Synthesizer Editor");
     suiteToolbar_->setTheme(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF4ECBB8)));
     addAndMakeVisible(*suiteToolbar_);
 
@@ -338,10 +350,11 @@ void OpenPSS480AudioProcessorEditor::togglePatchBrowserOverlay() {
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.syx;*.pss480patch;*.zip;*.bin;*.rom");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectMultipleItems,
-                                  [this](const juce::FileChooser& fc) {
-                                      for (const auto& f : fc.getResults()) processor_.importPatchFile(f);
-                                      processor_.rebuildPatchManagerBanks();
-                                      if (patchBrowser_) patchBrowser_->reload();
+                                  [safe = juce::Component::SafePointer<OpenPSS480AudioProcessorEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
+                                      for (const auto& f : fc.getResults()) safe->processor_.importPatchFile(f);
+                                      safe->processor_.rebuildPatchManagerBanks();
+                                      if (safe->patchBrowser_) safe->patchBrowser_->reload();
                                   });
     };
     cb.onExportSyx = [this] {
@@ -350,9 +363,10 @@ void OpenPSS480AudioProcessorEditor::togglePatchBrowserOverlay() {
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss480_voice.syx"),
             "*.syx");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenPSS480AudioProcessorEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) processor_.exportVoiceSysex(f);
+                                      if (f != juce::File()) safe->processor_.exportVoiceSysex(f);
                                   });
     };
     cb.onExportZip = [this] {
@@ -361,9 +375,10 @@ void OpenPSS480AudioProcessorEditor::togglePatchBrowserOverlay() {
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-PSS480-Pack.zip"),
             "*.zip");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenPSS480AudioProcessorEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) processor_.exportPatchPackZip(f);
+                                      if (f != juce::File()) safe->processor_.exportPatchPackZip(f);
                                   });
     };
     cb.onCreateUserBank = [this](const juce::String& n) {
@@ -416,12 +431,13 @@ void OpenPSS480AudioProcessorEditor::toggleExtendedSettingsOverlay() {
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.zip;*.bin;*.rom;*.syx");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenPSS480AudioProcessorEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
                                       if (f.existsAsFile()) {
                                           juce::String msg;
-                                          const bool ok = processor_.loadRomFile(f, msg);
-                                          panel_.showStatusToast(msg, !ok);
+                                          const bool ok = safe->processor_.loadRomFile(f, msg);
+                                          safe->panel_.showStatusToast(msg, !ok);
                                       }
                                   });
     };
@@ -431,9 +447,10 @@ void OpenPSS480AudioProcessorEditor::toggleExtendedSettingsOverlay() {
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss480_sram.bin"),
             "*.bin");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenPSS480AudioProcessorEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) processor_.exportNvramBackup(f);
+                                      if (f != juce::File()) safe->processor_.exportNvramBackup(f);
                                   });
     };
     romInfo.onRestoreNvram = [this] {
@@ -442,9 +459,10 @@ void OpenPSS480AudioProcessorEditor::toggleExtendedSettingsOverlay() {
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
             "*.bin");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenPSS480AudioProcessorEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f.existsAsFile()) processor_.importNvramBackup(f);
+                                      if (f.existsAsFile()) safe->processor_.importNvramBackup(f);
                                   });
     };
 
@@ -545,9 +563,28 @@ void OpenPSS480AudioProcessorEditor::resized() {
     panel_.setTransform(juce::AffineTransform::scale(scale).translated(tx, ty));
 
     auto overlayArea = getLocalBounds().withTrimmedTop(kToolbarH);
-    if (patchBrowser_) patchBrowser_->setBounds(overlayArea);
-    if (settingsDialog_) settingsDialog_->setBounds(overlayArea);
-    if (fmOverlay_) fmOverlay_->setBounds(overlayArea);
+    auto fitOverlay = [&](juce::Component* ov, int minW, int minH) {
+        if (ov == nullptr) return;
+        const float osx = overlayArea.getWidth() < minW
+            ? static_cast<float>(overlayArea.getWidth()) / static_cast<float>(minW) : 1.0f;
+        const float osy = overlayArea.getHeight() < minH
+            ? static_cast<float>(overlayArea.getHeight()) / static_cast<float>(minH) : 1.0f;
+        const float os = std::min(osx, osy);
+        if (os < 0.999f) {
+            const int ow = static_cast<int>(std::floor(static_cast<float>(overlayArea.getWidth()) / os));
+            const int oh = static_cast<int>(std::floor(static_cast<float>(overlayArea.getHeight()) / os));
+            ov->setTransform({});
+            ov->setBounds(0, 0, ow, oh);
+            ov->setTransform(juce::AffineTransform::scale(os).translated(
+                static_cast<float>(overlayArea.getX()), static_cast<float>(overlayArea.getY())));
+            return;
+        }
+        ov->setTransform({});
+        ov->setBounds(overlayArea);
+    };
+    fitOverlay(patchBrowser_.get(), 760, 440);
+    fitOverlay(settingsDialog_.get(), 760, 440);
+    fitOverlay(fmOverlay_.get(), 760, 440);
 }
 
 bool OpenPSS480AudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files) {
@@ -600,6 +637,15 @@ void OpenPSS480AudioProcessorEditor::releaseAllQwertyNotes() {
 }
 
 bool OpenPSS480AudioProcessorEditor::keyPressed(const juce::KeyPress& key) {
+    if (key == juce::KeyPress::escapeKey) {
+        if (patchBrowser_) { setBrowserOverlayVisible(false); return true; }
+        if (settingsDialog_) { setSettingsOverlayVisible(false); return true; }
+        if (fmOverlay_) { setFmEditorOverlayVisible(false); return true; }
+        panel_.setPortamentoHeld(false);
+        releaseAllQwertyNotes();
+        processor_.allNotesOff();
+        return true;
+    }
     if (key.getModifiers().isCommandDown()) {
         if (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z') {
             if (key.getModifiers().isShiftDown()) processor_.performRedo();

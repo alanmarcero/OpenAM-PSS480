@@ -11,6 +11,23 @@
 namespace suite
 {
 
+// Reusable right-click / Alt-click guard so suite buttons, toggles, and sliders never fire left-click actions on menu gestures.
+template <typename Control>
+struct MenuGuard final : Control
+{
+    using Control::Control;
+    static bool isMenuClick(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        menuGesture_ = isMenuClick(e);
+        if (!menuGesture_) Control::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseDrag(e); }
+    void mouseUp(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseUp(e); }
+    void mouseDoubleClick(const juce::MouseEvent &e) override { if (!isMenuClick(e)) Control::mouseDoubleClick(e); }
+    bool menuGesture_ = false;
+};
+
 struct ToolbarTheme
 {
     juce::Colour bg{0xff14161a};
@@ -229,6 +246,12 @@ public:
         updateThemeColors();
     }
 
+    void setPostFxTooltip(const juce::String &tip)
+    {
+        fxBtn_.setTooltip(tip);
+        fxBtn_.setDescription(tip);
+    }
+
     void setKeyboardVisibleState(bool visible)
     {
         if (kbVisible_ == visible)
@@ -350,7 +373,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(34));
+        abCopyBtn_.setBounds(r.removeFromLeft(40));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities
@@ -436,23 +459,8 @@ private:
     bool showPostFx_ = true;
     bool showKbToggle_ = true;
 
-    // Right-click and Alt-click open parameter menus in the suite, so these controls ignore them.
     template <typename Control>
-    struct NoMenuClick final : Control
-    {
-        using Control::Control;
-        static bool isMenuClick(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
-        // Decide at mouseDown so a mid-drag modifier change cannot leave the control pressed.
-        void mouseDown(const juce::MouseEvent &e) override
-        {
-            menuGesture_ = isMenuClick(e);
-            if (!menuGesture_) Control::mouseDown(e);
-        }
-        void mouseDrag(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseDrag(e); }
-        void mouseUp(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseUp(e); }
-        void mouseDoubleClick(const juce::MouseEvent &e) override { if (!isMenuClick(e)) Control::mouseDoubleClick(e); }
-        bool menuGesture_ = false;
-    };
+    using NoMenuClick = MenuGuard<Control>;
 
     NoMenuClick<juce::TextButton> prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
     NoMenuClick<juce::TextButton> undoBtn_{"<-"}, redoBtn_{"->"};

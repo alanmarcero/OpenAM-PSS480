@@ -46,6 +46,8 @@ public:
     // Optional headless preview override used by OpenPSS480Shot --demo-ui when proprietary ROMs are absent.
     void setPreviewTelemetry(const OpenPSS480AudioProcessor::Telemetry& preview, bool enabled);
     void setScrollWheelEnabled(bool enabled);
+    bool isPortamentoHeld() const noexcept { return portaHeld_; }
+    void setPortamentoHeld(bool held);
 
     std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
 
@@ -176,6 +178,7 @@ private:
     float wheelDragStartY_ = 0.0f;
     float wheelDragStartVal_ = 0.0f;
     float modWheelUi_ = 0.0f;
+    bool portaHeld_ = false;
     bool storeArmed_ = false;
     int storeArmTicks_ = 0;
 
@@ -205,6 +208,7 @@ private:
 
     void notifyControlHover(juce::Component* comp, bool entered);
     void openControlMenu(juce::Component* comp);
+    void updateHoverReadout();
 
     bool scrollWheelEnabled_ = true;
     HardwareSliderLookAndFeel sliderLaf_;
@@ -236,10 +240,10 @@ private:
     void handleButtonDown(int idx);
     void handleButtonUp(int idx);
     void releaseActiveMouseInteractions();
-    void openVoiceCatalogMenu();
-    void openRhythmCatalogMenu();
+    void openVoiceCatalogMenu(juce::Rectangle<float> anchorRect);
+    void openRhythmCatalogMenu(juce::Rectangle<float> anchorRect);
     void openRomChooser();
-    void openResetMenu();
+    void openResetMenu(juce::Rectangle<float> anchorRect);
 
     void drawTopHeaderDynamic(juce::Graphics& g) const;
     void drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const;

@@ -855,7 +855,12 @@ private:
         }
         if (menu.getNumItems() == 0)
             return;
-        menu.showMenuAsync(juce::PopupMenu::Options{},
+        auto rowRect = bankList_.getRowPosition(row, true);
+        if (rowRect.isEmpty())
+            rowRect = bankList_.getLocalBounds().withHeight(24);
+        menu.showMenuAsync(juce::PopupMenu::Options()
+                               .withTargetComponent(&bankList_)
+                               .withTargetScreenArea(bankList_.localAreaToGlobal(rowRect)),
                            [safe = juce::Component::SafePointer<PatchBrowserComponent>(this), item](int res) {
                                if (safe == nullptr || res == 0)
                                    return;
@@ -1117,7 +1122,7 @@ private:
         aw->addTextEditor("lsb", cur.second >= 0 ? juce::String(cur.second) : "0", "LSB (CC32, 0-127):");
         aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this, bankId,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([bankId,
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
             if (res != 1 || safe == nullptr || safeAw == nullptr)
@@ -1145,16 +1150,16 @@ private:
         aw->addTextEditor("name", "My Bank", "Bank Name:");
         aw->addButton("Create", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
-            if (res != 1 || safe == nullptr || safeAw == nullptr || !cb_.onCreateUserBank)
+            if (res != 1 || safe == nullptr || safeAw == nullptr || !safe->cb_.onCreateUserBank)
                 return;
             const auto name = safeAw->getTextEditorContents("name").trim();
             if (name.isEmpty())
                 return;
-            cb_.onCreateUserBank(name);
-            reload();
+            safe->cb_.onCreateUserBank(name);
+            safe->reload();
         }), true);
     }
 
@@ -1171,16 +1176,16 @@ private:
         aw->addTextEditor("name", bank->name, "Name:");
         aw->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this, bankId,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([bankId,
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
-            if (res != 1 || safe == nullptr || safeAw == nullptr || !cb_.onRenameUserBank)
+            if (res != 1 || safe == nullptr || safeAw == nullptr || !safe->cb_.onRenameUserBank)
                 return;
             const auto name = safeAw->getTextEditorContents("name").trim();
             if (name.isEmpty())
                 return;
-            cb_.onRenameUserBank(bankId, name);
-            reload();
+            safe->cb_.onRenameUserBank(bankId, name);
+            safe->reload();
         }), true);
     }
 
@@ -1216,7 +1221,7 @@ private:
         aw->addTextEditor("name", "Live Set 1", "Name:");
         aw->addButton("Create", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
             if (res != 1 || safe == nullptr || safeAw == nullptr)
@@ -1224,8 +1229,8 @@ private:
             const auto name = safeAw->getTextEditorContents("name").trim();
             if (name.isEmpty())
                 return;
-            manager_.createPlaylist(name);
-            rebuildBankRows();
+            safe->manager_.createPlaylist(name);
+            safe->rebuildBankRows();
         }), true);
     }
 
@@ -1247,17 +1252,17 @@ private:
 
     BankListModel bankModel_;
     juce::ListBox bankList_{"Banks"}, patchList_{"Patches"};
-    juce::TextButton closeBtn_, showInitBtn_, favOnlyBtn_, hideDupBtn_, auditionBtn_;
-    juce::TextButton importBankBtn_;
-    juce::TextButton bankUpBtn_, bankDownBtn_, addBankBtn_, addPlaylistBtn_;
-    juce::TextButton renBankBtn_, dupBankBtn_, delBankBtn_, midiBankBtn_;
-    juce::TextButton addFolderBtn_, addFileBtn_, removeSrcBtn_, rescanBtn_, revealBtn_;
+    MenuGuard<juce::TextButton> closeBtn_, showInitBtn_, favOnlyBtn_, hideDupBtn_, auditionBtn_;
+    MenuGuard<juce::TextButton> importBankBtn_;
+    MenuGuard<juce::TextButton> bankUpBtn_, bankDownBtn_, addBankBtn_, addPlaylistBtn_;
+    MenuGuard<juce::TextButton> renBankBtn_, dupBankBtn_, delBankBtn_, midiBankBtn_;
+    MenuGuard<juce::TextButton> addFolderBtn_, addFileBtn_, removeSrcBtn_, rescanBtn_, revealBtn_;
     juce::TextEditor searchBox_, nameEdit_, authorEdit_, notesEdit_, tagsEdit_;
     juce::ComboBox catBox_, tagBox_, sortBox_, saveCatBox_;
-    juce::TextButton saveMetaBtn_, favToggleBtn_, setDefaultBtn_, addToPlBtn_;
-    juce::TextButton saveBtn_, saveAsBtn_, revertBtn_, initBtn_;
-    juce::TextButton mutSubtleBtn_, mutMedBtn_, mutFullBtn_;
-    juce::TextButton copyBtn_, pasteBtn_, importBtn_, exportSyxBtn_, exportZipBtn_;
+    MenuGuard<juce::TextButton> saveMetaBtn_, favToggleBtn_, setDefaultBtn_, addToPlBtn_;
+    MenuGuard<juce::TextButton> saveBtn_, saveAsBtn_, revertBtn_, initBtn_;
+    MenuGuard<juce::TextButton> mutSubtleBtn_, mutMedBtn_, mutFullBtn_;
+    MenuGuard<juce::TextButton> copyBtn_, pasteBtn_, importBtn_, exportSyxBtn_, exportZipBtn_;
 };
 
 } // namespace suite

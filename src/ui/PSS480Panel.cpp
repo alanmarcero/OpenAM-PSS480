@@ -403,6 +403,10 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
         s.setTooltip(tip);
         s.setTitle(tip);
         s.addMouseListener(&controlListener_, false);
+        s.onValueChange = [this, &s] {
+            if (s.isMouseOverOrDragging())
+                notifyControlHover(&s, true);
+        };
         addAndMakeVisible(s);
     };
 
@@ -415,6 +419,10 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
     lpfSwitch_.setTooltip("Analog Output Low-Pass Reconstruction Filter (OFF / ON)");
     lpfSwitch_.setTitle("Analog Output LPF");
     lpfSwitch_.addMouseListener(&controlListener_, false);
+    lpfSwitch_.onStateChange = [this] {
+        if (lpfSwitch_.isMouseOverOrDragging())
+            notifyControlHover(&lpfSwitch_, true);
+    };
     addAndMakeVisible(lpfSwitch_);
 
     masterAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -437,6 +445,10 @@ PSS480Panel::~PSS480Panel() {
         juce::PopupMenu::dismissAllActiveMenus();
     }
     fileChooser_.reset();
+    if (portaHeld_) {
+        portaHeld_ = false;
+        processor_.setPanelButton(6, 3, false);
+    }
     releaseActiveMouseInteractions();
     masterSlider_.removeMouseListener(&controlListener_);
     fmSlider_.removeMouseListener(&controlListener_);
@@ -1043,6 +1055,95 @@ void PSS480Panel::releaseActiveMouseInteractions() {
     keyDragActive_ = false;
 }
 
+void PSS480Panel::setPortamentoHeld(bool held) {
+    if (portaHeld_ == held)
+        return;
+    portaHeld_ = held;
+    processor_.setPanelButton(6, 3, held);
+    if (!isDestroying_) {
+        showStatusToast(held
+            ? "PORTAMENTO HELD - Use VALUE -/+ to set speed (click PORTA to release)"
+            : "Portamento hold released");
+        updateHoverReadout();
+        repaint();
+    }
+}
+
+void PSS480Panel::updateHoverReadout() {
+    if (!onHoverInfo)
+        return;
+    if (activeWheel_ == ActiveWheel::Mod || hoveredWheel_ == ActiveWheel::Mod) {
+        auto& cc = processor_.midiCc();
+        onHoverInfo("Modulation Wheel", cc.formattedValueFor("modWheel"),
+                    cc.assignment("modWheel"), cc.isLocked("modWheel"), cc.isLearning("modWheel"),
+                    "Vibrato modulation depth (CC 1; double-click to zero, right-click for Lock / CC / Value)");
+        return;
+    }
+    if (hoveredBtnIdx_ >= 0 && hoveredBtnIdx_ < static_cast<int>(buttons_.size())) {
+        const auto& b = buttons_[hoveredBtnIdx_];
+        const bool isPorta = (b.row == 6 && b.col == 3);
+        juce::String title = b.label;
+        if (title.isEmpty())
+            title = (b.kind == ButtonKind::StepVoiceDown) ? "Previous Voice / Style" : "Next Voice / Style";
+        else if (b.subLabel.isNotEmpty() && b.label == "INTRO/FILL")
+            title += " " + b.subLabel;
+
+        juce::String state;
+        if (isPorta && portaHeld_) state = "HELD";
+        else if (b.kind == ButtonKind::StoreArm && storeArmed_) state = "ARMED";
+        else if (b.ledLatchIdx != -1) state = isButtonLedLit(b) ? "ON" : "OFF";
+
+        juce::String desc = "Front-panel control";
+        if (isPorta)
+            desc = "Toggle portamento; Shift-click or right-click to hold while pressing VALUE -/+ for speed";
+        else if (b.label == "INTRO/FILL")
+            desc = "Trigger intro or fill-in; hold button down to repeat fill-in continuously";
+        else if (b.kind == ButtonKind::KeyMatrix)
+            desc = "Step active parameter, tempo, or held PORTAMENTO speed (hold to scroll)";
+        else if (b.kind == ButtonKind::KeyMatrixReset)
+            desc = "Reset active parameter, tempo, or held PORTAMENTO speed to default";
+        else if (b.kind == ButtonKind::StoreArm)
+            desc = "Arm memory write, then click BANK 1-5 to store edited 2-op FM voice";
+        else if (b.kind == ButtonKind::UserBank)
+            desc = storeArmed_ ? "Write armed FM voice into this user SRAM slot"
+                               : "Recall custom 2-op FM voice from battery-backed user SRAM";
+        else if (b.kind == ButtonKind::VoiceBrowser)
+            desc = "Browse all 100 preset FM voices and 5 user synth banks";
+        else if (b.kind == ButtonKind::RhythmBrowser)
+            desc = "Browse all 100 preset rhythm styles";
+        else if (b.kind == ButtonKind::LoadRom)
+            desc = "Load PSS-480 / PSS-580 Program & Wave ROM (.zip, .bin, .rom) or SysEx (.syx)";
+        else if (b.kind == ButtonKind::TestChord)
+            desc = "Audition Cmaj9 reference chord";
+        else if (b.kind == ButtonKind::ResetHw)
+            desc = "Warm reboot (keep SRAM) or factory cold reset";
+        else if (b.row == 5)
+            desc = "Select YM3420 2-operator Digital Synthesizer edit parameter (" + b.subLabel + ")";
+        else if (b.row == 7 && b.col != 7)
+            desc = "Select system / MIDI parameter (" + b.subLabel + "), then use VALUE -/+";
+        else if (b.cap == CapStyle::KeypadDark)
+            desc = "Enter 2-digit Voice or Rhythm Style number (00-99)";
+        onHoverInfo(title, state, -1, false, false, desc);
+        return;
+    }
+    if (voiceReadoutHovered_) {
+        onHoverInfo("Active Voice Display", pad2(std::clamp(telemetry_.voiceNumber, 0, 99)),
+                    -1, false, false, telemetry_.pgmLoaded ? "Click to open 100-voice catalog" : "Click to load ROM");
+        return;
+    }
+    if (rhythmReadoutHovered_) {
+        onHoverInfo("Active Rhythm Display", pad2(std::clamp(telemetry_.rhythmNumber, 0, 99)),
+                    -1, false, false, telemetry_.pgmLoaded ? "Click to open 100-rhythm catalog" : "Click to load ROM");
+        return;
+    }
+    if (hoveredMidiNote_ >= 36 && hoveredMidiNote_ <= 84) {
+        onHoverInfo("Keyboard", juce::MidiMessage::getMidiNoteName(hoveredMidiNote_, true, true, 4),
+                    -1, false, false, hoveredMidiNote_ < 54 ? "Auto Accompaniment / Lower split key" : "Melody / Upper key");
+        return;
+    }
+    onHoverInfo({}, {}, -1, false, false, {});
+}
+
 void PSS480Panel::mouseMove(const juce::MouseEvent& e) {
     const auto p = e.position;
     const int hb = hitTestButton(p);
@@ -1066,6 +1167,7 @@ void PSS480Panel::mouseMove(const juce::MouseEvent& e) {
         } else {
             setMouseCursor(juce::MouseCursor::NormalCursor);
         }
+        updateHoverReadout();
         repaint();
     }
 }
@@ -1079,30 +1181,54 @@ void PSS480Panel::mouseExit(const juce::MouseEvent&) {
         voiceReadoutHovered_ = false;
         rhythmReadoutHovered_ = false;
         setMouseCursor(juce::MouseCursor::NormalCursor);
+        updateHoverReadout();
         repaint();
     }
 }
 
 void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
-    if (e.mods.isRightButtonDown()) return;
+    const auto p = e.position;
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) {
+        if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+            if (hitTestWheel(p) == ActiveWheel::Mod) {
+                processor_.midiCc().showMenu("modWheel", *this, localAreaToGlobal(modWheelRect_.toNearestInt()));
+                return;
+            }
+            const int bIdx = hitTestButton(p);
+            if (bIdx >= 0 && buttons_[bIdx].row == 6 && buttons_[bIdx].col == 3) {
+                setPortamentoHeld(!portaHeld_);
+            }
+        }
+        return;
+    }
 
     // Release any stale held wheel/button/key (e.g. if an async menu or OS dialog consumed a prior mouseUp).
     releaseActiveMouseInteractions();
-
-    const auto p = e.position;
 
     const ActiveWheel wheel = hitTestWheel(p);
     if (wheel != ActiveWheel::None) {
         activeWheel_ = wheel;
         wheelDragStartY_ = p.y;
         wheelDragStartVal_ = modWheelUi_;
+        updateHoverReadout();
         repaint();
         return;
     }
 
     const int bIdx = hitTestButton(p);
     if (bIdx >= 0) {
-        const auto kind = buttons_[bIdx].kind;
+        const auto& btn = buttons_[bIdx];
+        if (btn.row == 6 && btn.col == 3) {
+            if (portaHeld_) {
+                setPortamentoHeld(false);
+                return;
+            }
+            if (e.mods.isShiftDown()) {
+                setPortamentoHeld(true);
+                return;
+            }
+        }
+        const auto kind = btn.kind;
         const bool opensAsyncModal = (kind == ButtonKind::LoadRom ||
                                       kind == ButtonKind::VoiceBrowser ||
                                       kind == ButtonKind::RhythmBrowser ||
@@ -1118,12 +1244,12 @@ void PSS480Panel::mouseDown(const juce::MouseEvent& e) {
         return;
     }
     if (voiceReadoutHitRect_.contains(p)) {
-        openVoiceCatalogMenu();
+        openVoiceCatalogMenu(voiceReadoutHitRect_);
         return;
     }
     const bool inParamEdit = (telemetry_.latches[6] & 0x80) != 0;
     if (!inParamEdit && rhythmReadoutHitRect_.contains(p)) {
-        openRhythmCatalogMenu();
+        openRhythmCatalogMenu(rhythmReadoutHitRect_);
         return;
     }
 
@@ -1143,6 +1269,7 @@ void PSS480Panel::mouseDrag(const juce::MouseEvent& e) {
         const float travel = modWheelRect_.getHeight() * 0.85f;
         modWheelUi_ = std::clamp(wheelDragStartVal_ + dy / travel, 0.0f, 1.0f);
         processor_.setModWheel(modWheelUi_);
+        updateHoverReadout();
         repaint();
         return;
     }
@@ -1173,10 +1300,13 @@ void PSS480Panel::mouseUp(const juce::MouseEvent&) {
 }
 
 void PSS480Panel::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     const ActiveWheel wheel = hitTestWheel(e.position);
     if (wheel == ActiveWheel::Mod) {
         modWheelUi_ = 0.0f;
         processor_.setModWheel(0.0f);
+        updateHoverReadout();
         repaint();
     }
 }
@@ -1242,11 +1372,7 @@ void PSS480Panel::handleButtonDown(int idx) {
     const auto& b = buttons_[idx];
     switch (b.kind) {
     case ButtonKind::PanelMatrix:
-        if (b.momentaryHold) {
-            processor_.setPanelButton(b.row, b.col, true);
-            return;
-        }
-        processor_.pressPanelButtonPulse(b.row, b.col, 60);
+        processor_.setPanelButton(b.row, b.col, true);
         return;
     case ButtonKind::KeyMatrix:
         if (b.momentaryHold) {
@@ -1269,16 +1395,17 @@ void PSS480Panel::handleButtonDown(int idx) {
         if (storeArmed_) {
             processor_.triggerStoreToBank(b.col);
             storeArmed_ = false;
+            pressedBtnIdx_ = -1;
             showStatusToast("Stored FM Synthesizer patch to User Bank " + juce::String(b.col + 1));
             return;
         }
-        processor_.pressPanelButtonPulse(b.row, b.col, 60);
+        processor_.setPanelButton(b.row, b.col, true);
         return;
     case ButtonKind::VoiceBrowser:
-        openVoiceCatalogMenu();
+        openVoiceCatalogMenu(b.bounds);
         return;
     case ButtonKind::RhythmBrowser:
-        openRhythmCatalogMenu();
+        openRhythmCatalogMenu(b.bounds);
         return;
     case ButtonKind::StepVoiceUp:
         if ((telemetry_.latches[0] & 0x80) != 0) {
@@ -1301,7 +1428,7 @@ void PSS480Panel::handleButtonDown(int idx) {
         processor_.sendTestChord();
         return;
     case ButtonKind::ResetHw:
-        openResetMenu();
+        openResetMenu(b.bounds);
         return;
     }
 }
@@ -1309,17 +1436,18 @@ void PSS480Panel::handleButtonDown(int idx) {
 void PSS480Panel::handleButtonUp(int idx) {
     if (idx < 0 || idx >= static_cast<int>(buttons_.size())) return;
     const auto& b = buttons_[idx];
-    if (!b.momentaryHold) return;
-    if (b.kind == ButtonKind::PanelMatrix) {
+    if (b.kind == ButtonKind::PanelMatrix || b.kind == ButtonKind::UserBank) {
+        if (portaHeld_ && b.row == 6 && b.col == 3)
+            return;
         processor_.setPanelButton(b.row, b.col, false);
         return;
     }
-    if (b.kind == ButtonKind::KeyMatrix) {
+    if (b.kind == ButtonKind::KeyMatrix && b.momentaryHold) {
         processor_.setKeyMatrixButton(b.row, b.col, false);
     }
 }
 
-void PSS480Panel::openVoiceCatalogMenu() {
+void PSS480Panel::openVoiceCatalogMenu(juce::Rectangle<float> anchorRect) {
     juce::PopupMenu menu;
     menu.addSectionHeader("PSS-480 - 100 FACTORY FM VOICES");
 
@@ -1341,7 +1469,11 @@ void PSS480Panel::openVoiceCatalogMenu() {
 
     popupMenuOpen_ = true;
     juce::Component::SafePointer<PSS480Panel> safeThis(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withDeletionCheck(*this), [safeThis](int choice) {
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(this)
+                           .withTargetScreenArea(localAreaToGlobal(anchorRect.toNearestInt()))
+                           .withDeletionCheck(*this),
+                       [safeThis](int choice) {
         if (safeThis == nullptr || safeThis->isDestroying_) return;
         safeThis->popupMenuOpen_ = false;
         if (choice == 0) return;
@@ -1366,7 +1498,7 @@ void PSS480Panel::openVoiceCatalogMenu() {
     });
 }
 
-void PSS480Panel::openRhythmCatalogMenu() {
+void PSS480Panel::openRhythmCatalogMenu(juce::Rectangle<float> anchorRect) {
     juce::PopupMenu menu;
     menu.addSectionHeader("PSS-480 - 100 RHYTHM STYLES");
 
@@ -1382,7 +1514,11 @@ void PSS480Panel::openRhythmCatalogMenu() {
 
     popupMenuOpen_ = true;
     juce::Component::SafePointer<PSS480Panel> safeThis(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withDeletionCheck(*this), [safeThis](int choice) {
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(this)
+                           .withTargetScreenArea(localAreaToGlobal(anchorRect.toNearestInt()))
+                           .withDeletionCheck(*this),
+                       [safeThis](int choice) {
         if (safeThis == nullptr || safeThis->isDestroying_) return;
         safeThis->popupMenuOpen_ = false;
         if (choice == 0) return;
@@ -1419,21 +1555,27 @@ void PSS480Panel::openRomChooser() {
     });
 }
 
-void PSS480Panel::openResetMenu() {
+void PSS480Panel::openResetMenu(juce::Rectangle<float> anchorRect) {
     juce::PopupMenu menu;
     menu.addItem(1, "Warm Reboot (Preserve 8 KB Battery SRAM)");
     menu.addItem(2, "Factory Cold Reset (Clear User Banks & SRAM)");
     popupMenuOpen_ = true;
     juce::Component::SafePointer<PSS480Panel> safeThis(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withDeletionCheck(*this), [safeThis](int choice) {
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(this)
+                           .withTargetScreenArea(localAreaToGlobal(anchorRect.toNearestInt()))
+                           .withDeletionCheck(*this),
+                       [safeThis](int choice) {
         if (safeThis == nullptr || safeThis->isDestroying_) return;
         safeThis->popupMenuOpen_ = false;
         if (choice == 1) {
+            safeThis->portaHeld_ = false;
             safeThis->processor_.resetHardware(false);
             safeThis->showStatusToast("Warm reboot complete (CMOS SRAM preserved)");
             return;
         }
         if (choice == 2) {
+            safeThis->portaHeld_ = false;
             safeThis->processor_.resetHardware(true);
             safeThis->showStatusToast("Factory cold reset complete");
         }
@@ -2174,8 +2316,9 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
         }
     }
 
+    const bool isPortaLatched = portaHeld_ && b.row == 6 && b.col == 3;
     const juce::Rectangle<float> baseCap = b.capRect.isEmpty() ? b.bounds : b.capRect;
-    const auto r = pressed ? baseCap.translated(0.0f, 1.1f) : baseCap;
+    const auto r = (pressed || isPortaLatched) ? baseCap.translated(0.0f, 1.1f) : baseCap;
     const float corner = isHeader ? 3.5f : 2.5f;
 
     // Deep recessed physical switch cutout well
@@ -2284,10 +2427,16 @@ void PSS480Panel::drawTactileButton(juce::Graphics& g, const TactileButton& b, b
     g.drawRoundedRectangle(r, corner, (ledLit && !isEffect) ? 1.25f : 0.85f);
 
     if (isEffect) {
-        drawRoundJewelLed(g, r.getX() + 10.0f, r.getCentreY(), 2.8f, ledLit, kLedRedCore);
+        drawRoundJewelLed(g, r.getX() + 10.0f, r.getCentreY(), 2.8f, ledLit || isPortaLatched,
+                          isPortaLatched ? kPssGold : kLedRedCore);
+        if (isPortaLatched) {
+            g.setColour(kPssGold.withAlpha(0.95f));
+            g.drawRoundedRectangle(r.expanded(0.6f), corner, 1.45f);
+        }
         g.setFont(makeCondensedFont(10.5f));
-        g.setColour(ledLit ? kSilkWhite : kSilkSilver);
-        g.drawText(b.label, r.withTrimmedLeft(17.0f).withTrimmedRight(3.0f).toNearestInt(),
+        g.setColour(isPortaLatched ? kPssGold : (ledLit ? kSilkWhite : kSilkSilver));
+        g.drawText(isPortaLatched ? "HOLD" : b.label,
+                   r.withTrimmedLeft(17.0f).withTrimmedRight(3.0f).toNearestInt(),
                    juce::Justification::centredLeft);
         return;
     }

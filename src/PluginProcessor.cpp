@@ -82,20 +82,30 @@ const std::vector<std::string>& bundledAlanMVoiceNames() {
 juce::AudioProcessorValueTreeState::ParameterLayout OpenPSS480AudioProcessor::createParameterLayout() {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     auto pctFmt = [](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; };
+    auto pctParse150 = [](const juce::String& s) {
+        const auto t = s.trim();
+        const float v = t.trimCharactersAtEnd("% \t").getFloatValue();
+        return std::clamp((t.containsChar('%') || std::fabs(v) > 1.5001f) ? (v * 0.01f) : v, 0.0f, 1.5f);
+    };
+    auto pctParse100 = [](const juce::String& s) {
+        const auto t = s.trim();
+        const float v = t.trimCharactersAtEnd("% \t").getFloatValue();
+        return std::clamp((t.containsChar('%') || std::fabs(v) > 1.0001f) ? (v * 0.01f) : v, 0.0f, 1.0f);
+    };
 
     auto mixGrp = std::make_unique<juce::AudioProcessorParameterGroup>("mixer", "Output & Mixer", "|");
     mixGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "masterGain", 1 }, "Master Volume",
         juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 0.95f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse150)));
     mixGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "fmMix", 1 }, "FM Synth Level",
         juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 1.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse150)));
     mixGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "drumMix", 1 }, "RYP7 Drum Level",
         juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 1.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse150)));
     mixGrp->addChild(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ "analogFilter", 1 }, "Analog Output LPF", true));
     layout.add(std::move(mixGrp));
@@ -104,14 +114,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenPSS480AudioProcessor::cr
     perfGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "pitchWheel", 1 }, "Pitch Bend Wheel",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.005f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            const int pct = juce::roundToInt(v * 100.0f);
-            return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
-        })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                const int pct = juce::roundToInt(v * 100.0f);
+                return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
+            })
+            .withValueFromStringFunction([](const juce::String& s) {
+                const auto t = s.trim();
+                const float v = t.trimCharactersAtEnd("% \t").getFloatValue();
+                return std::clamp((t.containsChar('%') || std::fabs(v) > 1.0001f) ? (v * 0.01f) : v, -1.0f, 1.0f);
+            })));
     perfGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "modWheel", 1 }, "Modulation Wheel",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.005f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse100)));
     layout.add(std::move(perfGrp));
 
     return layout;
@@ -798,15 +814,66 @@ void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
         }
     };
 
+    // 1.5. Advance minimum button-scan hold windows (ensures sub-block clicks register on 65C02 while mouse-down holds stay depressed indefinitely)
+    for (auto& rowArr : panelBtnMinHold_)
+        for (int& rem : rowArr)
+            rem = std::max(0, rem - numSamples);
+    for (int& rem : keyRow10MinHold_)
+        rem = std::max(0, rem - numSamples);
+
+    const int minHoldSamples = std::max(1, static_cast<int>(currentSampleRate_ * 0.050));
+    auto cancelDelayedRelease = [&](PendingCmd::Type t, int row, int col) {
+        int dst = 0;
+        for (int i = 0; i < delayedCmdCount_; ++i) {
+            const auto& d = delayedCmds_[static_cast<size_t>(i)];
+            if (d.type == t && d.a == row && d.b == col && !d.flag)
+                continue;
+            delayedCmds_[static_cast<size_t>(dst++)] = d;
+        }
+        delayedCmdCount_ = dst;
+    };
+
     // 2. Pop new commands from lock-free SPSC ring
     PendingCmd c;
     while (uiCmdFifo_.pop(c)) {
         if (c.type == PendingCmd::Type::Reset) {
             delayedCmdCount_ = 0;
+            panelBtnMinHold_ = {};
+            keyRow10MinHold_ = {};
             executeCmd(c);
             continue;
         }
         if (c.delaySamples <= 0) {
+            if (c.type == PendingCmd::Type::PanelButton && c.a >= 0 && c.a < 10 && c.b >= 0 && c.b < 8) {
+                if (c.flag) {
+                    cancelDelayedRelease(PendingCmd::Type::PanelButton, c.a, c.b);
+                    panelBtnMinHold_[static_cast<size_t>(c.a)][static_cast<size_t>(c.b)] = minHoldSamples;
+                    executeCmd(c);
+                    continue;
+                }
+                const int rem = panelBtnMinHold_[static_cast<size_t>(c.a)][static_cast<size_t>(c.b)];
+                panelBtnMinHold_[static_cast<size_t>(c.a)][static_cast<size_t>(c.b)] = 0;
+                if (rem > 0 && delayedCmdCount_ < static_cast<int>(delayedCmds_.size())) {
+                    c.delaySamples = rem;
+                    delayedCmds_[static_cast<size_t>(delayedCmdCount_++)] = c;
+                    continue;
+                }
+            }
+            if (c.type == PendingCmd::Type::KeyMatrix && c.a == 10 && c.b >= 0 && c.b < 8) {
+                if (c.flag) {
+                    cancelDelayedRelease(PendingCmd::Type::KeyMatrix, c.a, c.b);
+                    keyRow10MinHold_[static_cast<size_t>(c.b)] = minHoldSamples;
+                    executeCmd(c);
+                    continue;
+                }
+                const int rem = keyRow10MinHold_[static_cast<size_t>(c.b)];
+                keyRow10MinHold_[static_cast<size_t>(c.b)] = 0;
+                if (rem > 0 && delayedCmdCount_ < static_cast<int>(delayedCmds_.size())) {
+                    c.delaySamples = rem;
+                    delayedCmds_[static_cast<size_t>(delayedCmdCount_++)] = c;
+                    continue;
+                }
+            }
             executeCmd(c);
         } else if (delayedCmdCount_ < static_cast<int>(delayedCmds_.size())) {
             delayedCmds_[static_cast<size_t>(delayedCmdCount_++)] = c;

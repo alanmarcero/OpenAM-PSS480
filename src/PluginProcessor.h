@@ -149,6 +149,10 @@ public:
 
     // Test-only seam: hold the board lock so processBlock's try_to_lock misses.
     std::unique_lock<std::mutex> lockBoardForTest() { return std::unique_lock<std::mutex>(boardMutex_); }
+    bool isPanelButtonDownForTest(int row, int col) const {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        return board_.isButtonDown(row, col);
+    }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -191,6 +195,8 @@ private:
     suite::SpscRing<uint8_t, 32768> sysexTxFifo_;
     std::array<PendingCmd, 64> delayedCmds_{};
     int delayedCmdCount_ = 0;
+    std::array<std::array<int, 8>, 10> panelBtnMinHold_{};
+    std::array<int, 8> keyRow10MinHold_{};
     mutable suite::TripleBuffer<Telemetry> telemetryBuf_;
 
     MidiCcMapping midiCc_{ apvts };

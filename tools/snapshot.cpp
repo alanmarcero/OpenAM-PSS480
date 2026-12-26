@@ -1050,6 +1050,122 @@ int runUiAndWheelSelfTests() {
         }
     }
 
+    // 6p. PSS480-c12 / PSS480-c16 / ATC1-c11 / overlay scaling & menu-click guards.
+    {
+        if (!proc.midiCc().setParamFromText("masterGain", "50")
+            || std::fabs(proc.apvts.getRawParameterValue("masterGain")->load() - 0.50f) > 0.01f
+            || !proc.midiCc().setParamFromText("pitchWheel", "-50%")
+            || std::fabs(proc.apvts.getRawParameterValue("pitchWheel")->load() - (-0.50f)) > 0.01f
+            || !proc.midiCc().setParamFromText("pitchWheel", "0")
+            || std::fabs(proc.apvts.getRawParameterValue("pitchWheel")->load()) > 0.01f) {
+            std::printf("UI TEST FAIL: ATC1-c11 setParamFromText failed on %% / bipolar parameters\n");
+            return 1;
+        }
+        proc.midiCc().resetParamToDefault("masterGain");
+
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> ed5(
+            static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        auto& p5 = ed5->panel();
+        auto pumpN = [&](int n) {
+            for (int i = 0; i < n; ++i) {
+                emptyMidi.clear();
+                proc.processBlock(buf, emptyMidi);
+            }
+        };
+        auto mkEv = [&](juce::Point<float> pos, int mods) {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos,
+                                    juce::ModifierKeys(mods), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    &p5, &p5, now, pos, now, 1, false);
+        };
+
+        // Hold INTRO/FILL 1 (row 8, col 2 at ~744, 480) continuously across 20 blocks (>200 ms > old 60 ms pulse).
+        const juce::Point<float> introFill1Pos(744.0f, 480.0f);
+        p5.mouseDown(mkEv(introFill1Pos, juce::ModifierKeys::leftButtonModifier));
+        pumpN(20);
+        if (!proc.isPanelButtonDownForTest(8, 2)) {
+            std::printf("UI TEST FAIL: PSS480-c12 INTRO/FILL 1 did not stay held while mouse remained down\n");
+            return 1;
+        }
+        p5.mouseUp(mkEv(introFill1Pos, juce::ModifierKeys::leftButtonModifier));
+        pumpN(2);
+        if (proc.isPanelButtonDownForTest(8, 2)) {
+            std::printf("UI TEST FAIL: PSS480-c12 INTRO/FILL 1 did not release on mouseUp\n");
+            return 1;
+        }
+
+        // Shift-click PORTA (row 6, col 3 at ~1049, 333) to latch while pressing VALUE + (UP at ~650, 215).
+        const juce::Point<float> portaPos(1049.0f, 333.0f);
+        const juce::Point<float> upPos(650.0f, 215.0f);
+        p5.mouseDown(mkEv(portaPos, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier));
+        p5.mouseUp(mkEv(portaPos, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier));
+        pumpN(6);
+        p5.mouseDown(mkEv(upPos, juce::ModifierKeys::leftButtonModifier));
+        pumpN(4);
+        const bool portaHeldWithUp = p5.isPortamentoHeld() && proc.isPanelButtonDownForTest(6, 3);
+        p5.mouseUp(mkEv(upPos, juce::ModifierKeys::leftButtonModifier));
+        p5.mouseDown(mkEv(portaPos, juce::ModifierKeys::leftButtonModifier));
+        p5.mouseUp(mkEv(portaPos, juce::ModifierKeys::leftButtonModifier));
+        pumpN(2);
+        if (!portaHeldWithUp || p5.isPortamentoHeld() || proc.isPanelButtonDownForTest(6, 3)) {
+            std::printf("UI TEST FAIL: PSS480-c12 PORTAMENTO Shift-latch + VALUE + hold/release failed\n");
+            return 1;
+        }
+
+        // Right-click on modWheelRect_ (100, 614) opens parameter menu without moving modWheel.
+        proc.setModWheel(0.42f);
+        pumpN(2);
+        p5.mouseDown(mkEv({ 100.0f, 614.0f }, juce::ModifierKeys::rightButtonModifier));
+        p5.mouseUp(mkEv({ 100.0f, 614.0f }, juce::ModifierKeys::rightButtonModifier));
+        const bool modMenuOpened = juce::PopupMenu::dismissAllActiveMenus();
+        if (!modMenuOpened || std::fabs(proc.apvts.getRawParameterValue("modWheel")->load() - 0.42f) > 0.01f) {
+            std::printf("UI TEST FAIL: PSS480-c16 right-clicking Mod Wheel did not open parameter menu cleanly\n");
+            return 1;
+        }
+        proc.setModWheel(0.0f);
+
+        // Minimum size (660x384) scales overlays to fit & guards right-click/Alt-click on overlay buttons.
+        ed5->setSize(660, 384);
+        ed5->setSettingsOverlayVisible(true);
+        bool settingsFitsMin = false;
+        int menuPresses = 0;
+        for (auto* ch : ed5->getChildren()) {
+            if (auto* sd = dynamic_cast<suite::ExtendedSettingsDialog*>(ch); sd != nullptr && sd->isVisible()) {
+                const auto shown = ed5->getLocalArea(sd, sd->getLocalBounds());
+                settingsFitsMin = ed5->getLocalBounds().withTrimmedTop(OpenPSS480AudioProcessorEditor::kToolbarH).contains(shown);
+                std::function<void(juce::Component&)> walk = [&](juce::Component& root) {
+                    if (auto* b = dynamic_cast<juce::Button*>(&root)) {
+                        const auto saved = b->onClick;
+                        b->onClick = [&menuPresses] { ++menuPresses; };
+                        const auto at = b->getLocalBounds().getCentre().toFloat();
+                        const auto now = juce::Time::getCurrentTime();
+                        for (int mods : { int(juce::ModifierKeys::rightButtonModifier),
+                                          juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier }) {
+                            const juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), at,
+                                                      juce::ModifierKeys(mods), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                      b, b, now, at, now, 1, false);
+                            static_cast<juce::Component*>(b)->mouseDown(ev);
+                            static_cast<juce::Component*>(b)->mouseUp(ev);
+                        }
+                        b->onClick = saved;
+                    }
+                    if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&root)) {
+                        for (int i = 0; i < tabs->getNumTabs(); ++i)
+                            if (auto* pg = tabs->getTabContentComponent(i)) walk(*pg);
+                    }
+                    for (auto* sub : root.getChildren()) walk(*sub);
+                };
+                walk(*sd);
+            }
+        }
+        const bool escClosed = ed5->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        if (!settingsFitsMin || menuPresses != 0 || !escClosed) {
+            std::printf("UI TEST FAIL: min-size overlay fit (%d), button menu guards (%d), or Esc close (%d) failed\n",
+                        settingsFitsMin ? 1 : 0, menuPresses, escClosed ? 1 : 0);
+            return 1;
+        }
+    }
+
     // 6m. The tail lasts until a release-rate-0 note falls 60 dB.
     {
         pss480::YM3420Fm fm;

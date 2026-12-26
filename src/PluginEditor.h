@@ -20,13 +20,13 @@ private:
     OpenPSS480AudioProcessor& proc_;
     std::function<void()> onClose_;
     OpenPSS480AudioProcessor::Telemetry lastTel_{};
-    juce::TextButton closeBtn_{ "Close" };
-    std::array<juce::TextButton, 6> paramBtns_{};
-    juce::TextButton valDownBtn_{ "- VALUE" };
-    juce::TextButton valUpBtn_{ "+ VALUE" };
-    juce::TextButton valResetBtn_{ "RESET" };
-    juce::TextButton auditionBtn_{ "AUDITION CHORD" };
-    std::array<juce::TextButton, 5> storeBtns_{};
+    suite::MenuGuard<juce::TextButton> closeBtn_{ "Close" };
+    std::array<suite::MenuGuard<juce::TextButton>, 6> paramBtns_{};
+    suite::MenuGuard<juce::TextButton> valDownBtn_{ "- VALUE" };
+    suite::MenuGuard<juce::TextButton> valUpBtn_{ "+ VALUE" };
+    suite::MenuGuard<juce::TextButton> valResetBtn_{ "RESET" };
+    suite::MenuGuard<juce::TextButton> auditionBtn_{ "AUDITION CHORD" };
+    std::array<suite::MenuGuard<juce::TextButton>, 5> storeBtns_{};
 };
 
 class OpenPSS480AudioProcessorEditor
