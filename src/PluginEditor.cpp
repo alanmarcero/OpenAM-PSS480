@@ -175,6 +175,7 @@ void Pss480FmEditorOverlay::resized() {
 // ============================================================================
 OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioProcessor& p)
     : AudioProcessorEditor(&p), processor_(p), panel_(p) {
+    qwertyHeldNote_.fill(-1);
     setWantsKeyboardFocus(false);
     addAndMakeVisible(panel_);
     addAndMakeVisible(hoverBar_);
@@ -199,8 +200,10 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
     cb.onSelectAb = [this](int slot) { processor_.selectAbSlot(slot); };
     cb.onCopyAb = [this] { processor_.copyActiveAbSlot(); };
     cb.onPanic = [this] {
-        panel_.setPortamentoHeld(false);
+        auditionActive_ = false;
+        panel_.releasePerformanceInputs();
         releaseAllQwertyNotes();
+        processor_.setPitchWheel(0.0f);
         processor_.allNotesOff();
     };
     cb.onMasterVolumeChanged = [this](float db) {
@@ -263,12 +266,21 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
 OpenPSS480AudioProcessorEditor::~OpenPSS480AudioProcessorEditor() {
     stopTimer();
     juce::PopupMenu::dismissAllActiveMenus();
+    stopBrowserAudition();
+    panel_.releasePerformanceInputs();
     releaseAllQwertyNotes();
     fileChooser_.reset();
     fmOverlay_.reset();
     patchBrowser_.reset();
     settingsDialog_.reset();
     suiteToolbar_.reset();
+}
+
+void OpenPSS480AudioProcessorEditor::stopBrowserAudition() {
+    if (!auditionActive_)
+        return;
+    auditionActive_ = false;
+    processor_.allNotesOff();
 }
 
 void OpenPSS480AudioProcessorEditor::applyUiPreferences(const suite::ExtendedSettings& s) {
@@ -292,6 +304,7 @@ void OpenPSS480AudioProcessorEditor::setBrowserOverlayVisible(bool show) {
         return;
     }
     if (!show && patchBrowser_) {
+        stopBrowserAudition();
         patchBrowser_.reset();
         repaint();
     }
@@ -322,17 +335,25 @@ void OpenPSS480AudioProcessorEditor::setFmEditorOverlayVisible(bool show) {
 
 void OpenPSS480AudioProcessorEditor::togglePatchBrowserOverlay() {
     if (patchBrowser_) {
+        stopBrowserAudition();
         patchBrowser_.reset();
         repaint();
         return;
     }
+    panel_.releasePerformanceInputs();
+    releaseAllQwertyNotes();
     settingsDialog_.reset();
     fmOverlay_.reset();
+    if (suiteToolbar_) suiteToolbar_->setPostFxActive(false);
     processor_.rebuildPatchManagerBanks();
 
     suite::PatchBrowserComponent::Callbacks cb;
     cb.onLoadPatch = [this](const suite::PatchRecord& r) { processor_.loadPatchRecord(r); };
-    cb.onAutoAudition = [this] { processor_.sendTestChord(); };
+    cb.onAutoAudition = [this] {
+        auditionActive_ = true;
+        processor_.sendTestChord();
+    };
+    cb.onStopAudition = [this] { stopBrowserAudition(); };
     cb.onSavePatch = [this](const juce::String& n, const juce::String&) {
         const auto bankId = patchBrowser_ ? patchBrowser_->selectedBankId() : juce::String();
         processor_.saveCurrentPatchToUserBank(n, bankId.startsWith("user_") ? bankId : "user_default");
@@ -398,7 +419,7 @@ void OpenPSS480AudioProcessorEditor::togglePatchBrowserOverlay() {
         if (patchBrowser_) patchBrowser_->reload();
     };
     cb.onRescan = [this] { processor_.rebuildPatchManagerBanks(); };
-    cb.onClose = [this] { patchBrowser_.reset(); repaint(); };
+    cb.onClose = [this] { stopBrowserAudition(); patchBrowser_.reset(); repaint(); };
 
     patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));
     addAndMakeVisible(*patchBrowser_);
@@ -411,8 +432,12 @@ void OpenPSS480AudioProcessorEditor::toggleExtendedSettingsOverlay() {
         repaint();
         return;
     }
+    stopBrowserAudition();
+    panel_.releasePerformanceInputs();
+    releaseAllQwertyNotes();
     patchBrowser_.reset();
     fmOverlay_.reset();
+    if (suiteToolbar_) suiteToolbar_->setPostFxActive(false);
 
     suite::ExtendedSettingsDialog::Callbacks cb;
     cb.onSettingsChanged = [this](const suite::ExtendedSettings& next) {
@@ -497,6 +522,9 @@ void OpenPSS480AudioProcessorEditor::toggleFmEditorOverlay() {
         repaint();
         return;
     }
+    stopBrowserAudition();
+    panel_.releasePerformanceInputs();
+    releaseAllQwertyNotes();
     patchBrowser_.reset();
     settingsDialog_.reset();
     fmOverlay_ = std::make_unique<Pss480FmEditorOverlay>(processor_, [this] {
@@ -512,7 +540,7 @@ void OpenPSS480AudioProcessorEditor::toggleFmEditorOverlay() {
 
 void OpenPSS480AudioProcessorEditor::timerCallback() {
     panel_.refreshTelemetry();
-    const auto t = processor_.getTelemetry();
+    const auto t = panel_.isPreviewTelemetryActive() ? panel_.activeTelemetry() : processor_.getTelemetry();
     if (fmOverlay_) fmOverlay_->refreshFromTelemetry(t);
 
     if (suiteToolbar_) {
@@ -627,29 +655,38 @@ void OpenPSS480AudioProcessorEditor::filesDropped(const juce::StringArray& files
 }
 
 void OpenPSS480AudioProcessorEditor::releaseAllQwertyNotes() {
-    for (int i = 0; i < 25; ++i) {
-        if (qwertyKeyHeld_[i]) {
-            const int note = kQwertyMap[i].baseMidiNote + qwertyOctaveOffset_ * 12;
-            processor_.setKeyboardNote(note, false);
-            qwertyKeyHeld_[i] = false;
-        }
+    for (size_t i = 0; i < qwertyHeldNote_.size(); ++i) {
+        const int note = qwertyHeldNote_[i];
+        if (note < 0)
+            continue;
+        qwertyHeldNote_[i] = -1;
+        processor_.setKeyboardNote(note, false);
     }
 }
 
 bool OpenPSS480AudioProcessorEditor::keyPressed(const juce::KeyPress& key) {
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return false;
+    const bool overlayOpen = patchBrowser_ != nullptr || settingsDialog_ != nullptr || fmOverlay_ != nullptr;
+    const bool textInputActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
         if (patchBrowser_) { setBrowserOverlayVisible(false); return true; }
         if (settingsDialog_) { setSettingsOverlayVisible(false); return true; }
         if (fmOverlay_) { setFmEditorOverlayVisible(false); return true; }
-        panel_.setPortamentoHeld(false);
+        stopBrowserAudition();
+        panel_.releasePerformanceInputs();
         releaseAllQwertyNotes();
+        processor_.setPitchWheel(0.0f);
         processor_.allNotesOff();
         return true;
     }
+    if (overlayOpen || textInputActive)
+        return false;
     if (key.getModifiers().isCommandDown()) {
         if (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z') {
             if (key.getModifiers().isShiftDown()) processor_.performRedo();
-            else                                  processor_.performUndo();
+            if (!key.getModifiers().isShiftDown()) processor_.performUndo();
             return true;
         }
     }
@@ -672,20 +709,32 @@ bool OpenPSS480AudioProcessorEditor::keyPressed(const juce::KeyPress& key) {
 }
 
 bool OpenPSS480AudioProcessorEditor::keyStateChanged(bool /*isKeyDown*/) {
-    if (!qwertyEnabled_) return false;
-    const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
-    if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) {
-        releaseAllQwertyNotes();
-        return false;
-    }
     bool handled = false;
-    for (int i = 0; i < 25; ++i) {
-        const bool downNow = juce::KeyPress::isKeyCurrentlyDown(kQwertyMap[i].keyCode);
-        if (downNow != qwertyKeyHeld_[i]) {
-            qwertyKeyHeld_[i] = downNow;
-            const int note = kQwertyMap[i].baseMidiNote + qwertyOctaveOffset_ * 12;
-            if (note >= 36 && note <= 84)
-                processor_.setKeyboardNote(note, downNow);
+    for (size_t i = 0; i < qwertyHeldNote_.size(); ++i) {
+        const int held = qwertyHeldNote_[i];
+        if (held >= 0 && !juce::KeyPress::isKeyCurrentlyDown(kQwertyMap[i].keyCode)) {
+            qwertyHeldNote_[i] = -1;
+            processor_.setKeyboardNote(held, false);
+            handled = true;
+        }
+    }
+    const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
+    const bool overlayOpen = patchBrowser_ != nullptr || settingsDialog_ != nullptr || fmOverlay_ != nullptr;
+    const bool textOrModalActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    if (!qwertyEnabled_ || overlayOpen || textOrModalActive
+        || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) {
+        releaseAllQwertyNotes();
+        return handled;
+    }
+    for (size_t i = 0; i < qwertyHeldNote_.size(); ++i) {
+        if (qwertyHeldNote_[i] >= 0 || !juce::KeyPress::isKeyCurrentlyDown(kQwertyMap[i].keyCode))
+            continue;
+        const int note = kQwertyMap[i].baseMidiNote + qwertyOctaveOffset_ * 12;
+        if (note >= 36 && note <= 84) {
+            qwertyHeldNote_[i] = note;
+            processor_.setKeyboardNote(note, true);
             handled = true;
         }
     }

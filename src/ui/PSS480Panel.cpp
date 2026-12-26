@@ -394,10 +394,12 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
     setSize(kLogicalW, kLogicalH);
     setOpaque(true);
 
-    auto setupSlider = [this](juce::Slider& s, juce::Colour accent, const juce::String& tip, double defVal) {
+    auto setupSlider = [this](MenuClickGuard<juce::Slider>& s, const char* paramId,
+                              juce::Colour accent, const juce::String& tip, double defVal) {
         s.setSliderStyle(juce::Slider::LinearHorizontal);
         s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         s.setDoubleClickReturnValue(true, defVal);
+        s.onDoubleClickReset = [this, paramId] { processor_.midiCc().clearOverride(paramId); };
         s.setLookAndFeel(&sliderLaf_);
         s.setColour(juce::Slider::thumbColourId, accent);
         s.setTooltip(tip);
@@ -410,9 +412,9 @@ PSS480Panel::PSS480Panel(OpenPSS480AudioProcessor& processor)
         addAndMakeVisible(s);
     };
 
-    setupSlider(masterSlider_, kPssCoral, "Master Output Volume", 0.95);
-    setupSlider(fmSlider_, kPssMint, "YM3420 FM Synth Mix Level", 1.0);
-    setupSlider(drumSlider_, kPssGold, "YM3419 RYP7 PCM Drum Mix Level", 1.0);
+    setupSlider(masterSlider_, "masterGain", kPssCoral, "Master Output Volume", 0.95);
+    setupSlider(fmSlider_, "fmMix", kPssMint, "YM3420 FM Synth Mix Level", 1.0);
+    setupSlider(drumSlider_, "drumMix", kPssGold, "YM3419 RYP7 PCM Drum Mix Level", 1.0);
 
     lpfSwitch_.setButtonText("");
     lpfSwitch_.setLookAndFeel(&sliderLaf_);
@@ -1069,6 +1071,11 @@ void PSS480Panel::setPortamentoHeld(bool held) {
     }
 }
 
+void PSS480Panel::releasePerformanceInputs() {
+    setPortamentoHeld(false);
+    releaseActiveMouseInteractions();
+}
+
 void PSS480Panel::updateHoverReadout() {
     if (!onHoverInfo)
         return;
@@ -1288,7 +1295,9 @@ void PSS480Panel::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 
-void PSS480Panel::mouseUp(const juce::MouseEvent&) {
+void PSS480Panel::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     const bool hadActive = (activeWheel_ != ActiveWheel::None)
                         || (pressedBtnIdx_ >= 0)
                         || (mouseHeldMidiNote_ >= 36)
@@ -1305,6 +1314,7 @@ void PSS480Panel::mouseDoubleClick(const juce::MouseEvent& e) {
     const ActiveWheel wheel = hitTestWheel(e.position);
     if (wheel == ActiveWheel::Mod) {
         modWheelUi_ = 0.0f;
+        processor_.midiCc().clearOverride("modWheel");
         processor_.setModWheel(0.0f);
         updateHoverReadout();
         repaint();

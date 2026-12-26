@@ -373,7 +373,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(40));
+        abCopyBtn_.setBounds(r.removeFromLeft(42));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities

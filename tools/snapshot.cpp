@@ -88,7 +88,7 @@ int renderDemoUiSnapshots() {
 
     std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
         static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
-    ed->setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
+    ed->setSize(OpenPSS480AudioProcessorEditor::kWidth, OpenPSS480AudioProcessorEditor::kHeight);
 
     // 1. Hero & Preview Shot: Voice 00 Synth Brass + Tempo 120 + Stereo Symphonic + Cmaj9 chord
     OpenPSS480AudioProcessor::Telemetry hero{};
@@ -119,6 +119,7 @@ int renderDemoUiSnapshots() {
     fillSynthScope(hero.scope, 3.0f, 1.35f, 2.0f, 0.4f);
 
     ed->panel().setPreviewTelemetry(hero, true);
+    ed->refreshUiNow();
     const bool okHero = saveComponentPng(*ed, "docs/screenshots/pss480-hero.png");
     const bool okPrev = saveComponentPng(*ed, "docs/screenshots/preview.png");
 
@@ -152,6 +153,7 @@ int renderDemoUiSnapshots() {
     fillSynthScope(edit.scope, 2.5f, 2.1f, 3.0f, 1.1f);
 
     ed->panel().setPreviewTelemetry(edit, true);
+    ed->refreshUiNow();
     const bool okEdit = saveComponentPng(*ed, "docs/screenshots/pss480-synth-edit.png");
 
     // 3. Rhythm & Demo Live Shot: 124 BPM + Demo Song + RYP7 PCM drums + live FM keyboard tracking
@@ -184,6 +186,7 @@ int renderDemoUiSnapshots() {
     fillSynthScope(live.scope, 4.0f, 0.95f, 1.5f, 0.2f);
 
     ed->panel().setPreviewTelemetry(live, true);
+    ed->refreshUiNow();
     const bool okLive = saveComponentPng(*ed, "docs/screenshots/pss480-rhythm-live.png");
 
     ed.reset();
@@ -1166,6 +1169,78 @@ int runUiAndWheelSelfTests() {
         }
     }
 
+    // 6o. Wave 2: All parameters round-trip getText <-> getValueForText & bare "0", CC overrides clear on reset at default,
+    //     and PSS480Panel ignores secondary right-button mouseUp while releasing active key on off-keybed drag.
+    {
+        for (auto* baseParam : proc.getParameters()) {
+            auto* rp = dynamic_cast<juce::RangedAudioParameter*>(baseParam);
+            if (rp == nullptr) continue;
+            for (const float step : { 0.0f, 0.5f, 1.0f }) {
+                const auto txt = rp->getText(step, 64).trim();
+                const float parsed = rp->getValueForText(txt);
+                if (!std::isfinite(parsed) || rp->getText(std::clamp(parsed, 0.0f, 1.0f), 64).trim() != txt) {
+                    std::printf("UI TEST FAIL: parameter round-trip failed on %s (%s)\n",
+                                rp->paramID.toRawUTF8(), txt.toRawUTF8());
+                    return 1;
+                }
+            }
+            if (!std::isfinite(rp->getValueForText("0"))) {
+                std::printf("UI TEST FAIL: bare '0' failed on %s\n", rp->paramID.toRawUTF8());
+                return 1;
+            }
+        }
+        auto* pw = dynamic_cast<juce::RangedAudioParameter*>(proc.apvts.getParameter("pitchWheel"));
+        if (pw == nullptr || std::fabs(pw->convertFrom0to1(pw->getValueForText("0"))) > 0.01f) {
+            std::printf("UI TEST FAIL: bare '0' on pitchWheel did not center at 0%%\n");
+            return 1;
+        }
+
+        proc.midiCc().resetParamToDefault("masterGain");
+        proc.midiCc().assignCc("masterGain", 7);
+        proc.midiCc().applyCc(7, 0);
+        if (proc.midiCc().valueFor("masterGain") > 0.05f) {
+            std::printf("UI TEST FAIL: CC7=0 did not override masterGain\n");
+            return 1;
+        }
+        proc.midiCc().resetParamToDefault("masterGain");
+        if (std::fabs(proc.midiCc().valueFor("masterGain") - 0.95f) > 0.02f) {
+            std::printf("UI TEST FAIL: resetParamToDefault did not clear CC override at default\n");
+            return 1;
+        }
+        proc.midiCc().assignCc("masterGain", -1);
+
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> edW(
+            static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        auto& pnl = edW->panel();
+        auto src = juce::Desktop::getInstance().getMainMouseSource();
+        auto mk = [&](juce::Point<float> pt, int m) {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent(src, pt, juce::ModifierKeys(m), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &pnl, &pnl, now, pt, now, 1, false);
+        };
+        const juce::Point<float> keyPt(360.0f, 650.0f);
+        pnl.mouseDown(mk(keyPt, juce::ModifierKeys::leftButtonModifier));
+        emptyMidi.clear();
+        proc.processBlock(buf, emptyMidi);
+        bool anyHeld = false;
+        for (bool k : proc.getTelemetry().activeKeys) if (k) anyHeld = true;
+        pnl.mouseUp(mk(keyPt, juce::ModifierKeys::rightButtonModifier));
+        emptyMidi.clear();
+        proc.processBlock(buf, emptyMidi);
+        bool stillHeldAfterRightUp = false;
+        for (bool k : proc.getTelemetry().activeKeys) if (k) stillHeldAfterRightUp = true;
+        pnl.mouseDrag(mk({ -20.0f, -20.0f }, juce::ModifierKeys::leftButtonModifier));
+        emptyMidi.clear();
+        proc.processBlock(buf, emptyMidi);
+        bool heldAfterOffBed = false;
+        for (bool k : proc.getTelemetry().activeKeys) if (k) heldAfterOffBed = true;
+        pnl.mouseUp(mk({ -20.0f, -20.0f }, juce::ModifierKeys::leftButtonModifier));
+        if (!anyHeld || !stillHeldAfterRightUp || heldAfterOffBed) {
+            std::printf("UI TEST FAIL: keybed right-button mouseUp or off-keybed drag release failed (%d/%d/%d)\n",
+                        anyHeld ? 1 : 0, stillHeldAfterRightUp ? 1 : 0, heldAfterOffBed ? 1 : 0);
+            return 1;
+        }
+    }
+
     // 6m. The tail lasts until a release-rate-0 note falls 60 dB.
     {
         pss480::YM3420Fm fm;
@@ -1406,7 +1481,32 @@ int main(int argc, char** argv) {
         proc.prepareToPlay(48000.0, 512);
         std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
             static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
-        ed->setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
+        ed->setSize(OpenPSS480AudioProcessorEditor::kWidth, OpenPSS480AudioProcessorEditor::kHeight);
+        ed->refreshUiNow();
+        const bool ok = saveComponentPng(*ed, argv[2]);
+        ed.reset();
+        return ok ? 0 : 1;
+    }
+    if (argc >= 5 && juce::String(argv[1]) == "--render-view") {
+        const float zoom = std::clamp(float(std::atof(argv[3])), 0.5f, 2.0f);
+        const int ov = std::atoi(argv[4]);
+        OpenPSS480AudioProcessor proc;
+        proc.setPlayConfigDetails(0, 2, 48000.0, 512);
+        proc.prepareToPlay(48000.0, 512);
+        if (proc.hasProgramRom()) {
+            juce::AudioBuffer<float> b(2, 512);
+            juce::MidiBuffer m;
+            proc.selectVoiceByNumber(0);
+            for (int i = 0; i < 16; ++i) proc.processBlock(b, m);
+        }
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
+            static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        ed->setSize(juce::roundToInt(OpenPSS480AudioProcessorEditor::kWidth * zoom),
+                    juce::roundToInt(OpenPSS480AudioProcessorEditor::kHeight * zoom));
+        if (ov == 1) ed->setBrowserOverlayVisible(true);
+        if (ov == 2) ed->setSettingsOverlayVisible(true);
+        if (ov == 3) ed->setFmEditorOverlayVisible(true);
+        ed->refreshUiNow();
         const bool ok = saveComponentPng(*ed, argv[2]);
         ed.reset();
         return ok ? 0 : 1;
@@ -1443,7 +1543,7 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<OpenPSS480AudioProcessorEditor> ed(
         static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
-    ed->setSize(pss480ui::PSS480Panel::kLogicalW, pss480ui::PSS480Panel::kLogicalH);
+    ed->setSize(OpenPSS480AudioProcessorEditor::kWidth, OpenPSS480AudioProcessorEditor::kHeight);
 
     // 1. Hero & Preview Shot: Voice 00 (Synth Brass) + Stereo Symphonic ON + live Cmaj9 chord
     proc.selectVoiceByNumber(0);

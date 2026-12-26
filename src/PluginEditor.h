@@ -58,12 +58,14 @@ public:
     void focusLost(FocusChangeType cause) override;
 
     pss480ui::PSS480Panel& panel() { return panel_; }
+    void refreshUiNow() { timerCallback(); }
     void setBrowserOverlayVisible(bool show);
     void setSettingsOverlayVisible(bool show);
     void setFmEditorOverlayVisible(bool show);
 
 private:
     void timerCallback() override;
+    void stopBrowserAudition();
     void releaseAllQwertyNotes();
     void applyUiPreferences(const suite::ExtendedSettings& s);
     void togglePatchBrowserOverlay();
@@ -84,8 +86,9 @@ private:
     bool qwertyEnabled_ = false;
     bool showHoverBar_ = true;
     bool dragHover_ = false;
+    bool auditionActive_ = false;
     int qwertyOctaveOffset_ = 0;
-    std::array<bool, 25> qwertyKeyHeld_{};
+    std::array<int, 25> qwertyHeldNote_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenPSS480AudioProcessorEditor)
 };

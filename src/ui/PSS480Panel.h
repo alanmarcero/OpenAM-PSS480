@@ -14,18 +14,28 @@ namespace pss480ui {
 template <typename Widget>
 class MenuClickGuard final : public Widget {
 public:
+    std::function<void()> onDoubleClickReset;
+
     void mouseDown(const juce::MouseEvent& e) override {
-        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown();
         if (!menuClick_) Widget::mouseDown(e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         if (!menuClick_) Widget::mouseDrag(e);
     }
     void mouseUp(const juce::MouseEvent& e) override {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) {
+            menuClick_ = false;
+            return;
+        }
         if (!std::exchange(menuClick_, false)) Widget::mouseUp(e);
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
-        if (!e.mods.isPopupMenu() && !e.mods.isAltDown()) Widget::mouseDoubleClick(e);
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+            return;
+        if (onDoubleClickReset)
+            onDoubleClickReset();
+        Widget::mouseDoubleClick(e);
     }
 
 private:
@@ -45,9 +55,12 @@ public:
 
     // Optional headless preview override used by OpenPSS480Shot --demo-ui when proprietary ROMs are absent.
     void setPreviewTelemetry(const OpenPSS480AudioProcessor::Telemetry& preview, bool enabled);
+    bool isPreviewTelemetryActive() const noexcept { return previewTelemetryActive_; }
+    const OpenPSS480AudioProcessor::Telemetry& activeTelemetry() const noexcept { return telemetry_; }
     void setScrollWheelEnabled(bool enabled);
     bool isPortamentoHeld() const noexcept { return portaHeld_; }
     void setPortamentoHeld(bool held);
+    void releasePerformanceInputs();
 
     std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
 
