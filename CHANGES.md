@@ -1,5 +1,10 @@
 # OpenAM-PSS480 changes
 
+## 1.2.9
+- Replaced fixed 60 ms panel button pulses with continuous momentary hold tracking plus a `PORTA` hold latch so `INTRO/FILL` repeat and `PORTAMENTO + VALUE` speed adjustment work with a mouse.
+- Added a right-click MIDI CC and Value menu on the mod wheel, live `HoverInfoBar` readouts across wheels and panel controls, and refreshed full-frame `1320x768` screenshots.
+- Direct value entry parses formatted parameter text, popup menus anchor to their target controls, and resetting to default clears active MIDI CC overrides.
+
 ## 1.2.8
 - Reserve a 16 MB stack for OpenPSS480Shot on MSVC so UI and ROM-search suite checks run without overflowing the default 1 MB Windows stack.
 
