@@ -1,5 +1,10 @@
 # OpenAM-PSS480 changes
 
+## 1.2.10
+- Raised FM polyphony to 24 voices by stacking a second on-demand `PSS480Board` (2x12 YM3420 FM voices) enabled by default, with per-channel least-busy / round-robin Note On routing, exact `(channel, note)` Note Off ownership, control/voice/SysEx/effect mirroring, and idle CPU gating so single-voice output and idle CPU match a single board.
+- Updated the front-panel FM polyphony bar and FM editor overlay to display all 24 voices (2x12), and excluded `python` / `python3*` / `pythonw` helper processes from `LastSessionState` persistence.
+- Added a Windows CI assertion verifying the compiled `Contents/x86_64-win/*.vst3` binary exists and is non-empty before `pluginval` and packaging.
+
 ## 1.2.9
 - Replaced fixed 60 ms panel button pulses with continuous momentary hold tracking plus a `PORTA` hold latch so `INTRO/FILL` repeat and `PORTAMENTO + VALUE` speed adjustment work with a mouse.
 - Added a right-click MIDI CC and Value menu on the mod wheel, live `HoverInfoBar` readouts across wheels and panel controls, and refreshed full-frame `1320x768` screenshots.

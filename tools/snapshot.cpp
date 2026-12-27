@@ -1000,12 +1000,16 @@ int runUiAndWheelSelfTests() {
         }
     }
 
-    // 6i. Validators must not write the last-session file.
-    for (const char* exe : { "auval", "auvaltool", "pluginval", "vst3plugintesthost" }) {
+    // 6i. Validators and Python harnesses must not write the last-session file.
+    for (const char* exe : { "auval", "auvaltool", "pluginval", "vst3plugintesthost", "python", "python3", "python3.12", "pythonw" }) {
         if (!suite::LastSessionState::isPluginHelperProcessName(exe)) {
             std::printf("UI TEST FAIL: LastSessionState runs inside %s\n", exe);
             return 1;
         }
+    }
+    if (suite::LastSessionState::isPluginHelperProcessName("reaper")) {
+        std::printf("UI TEST FAIL: LastSessionState incorrectly excluded normal DAW host\n");
+        return 1;
     }
 
     // 6j. The LIM button is lit only while the limiter is on.
@@ -1309,6 +1313,220 @@ int runUiAndWheelSelfTests() {
             std::printf("UI TEST FAIL: the ROM search must read the listed folders and skip their subfolders\n");
             return 1;
         }
+    }
+
+    // 6q. Stacked 2-board (24-voice) FM routing, exact per-note Note Off ownership, and idle board-1 gating.
+    {
+        const auto tmpPgm = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("pss480_24v_poly_pgm.bin");
+        struct Cleanup {
+            juce::File f;
+            ~Cleanup() { f.deleteFile(); }
+        } cleanup{ tmpPgm };
+
+        std::vector<uint8_t> pgm(pss480::PSS480Board::kPgmRomSize, 0xEA);
+        size_t pc = 0;
+        auto emit = [&](std::initializer_list<uint8_t> bytes) {
+            std::for_each(bytes.begin(), bytes.end(), [&](uint8_t b) { pgm[pc++] = b; });
+        };
+        auto emitSta = [&](uint16_t addr, uint8_t val) {
+            emit({ 0xA9, val, 0x8D, static_cast<uint8_t>(addr & 0xFF), static_cast<uint8_t>(addr >> 8) });
+        };
+        auto emitJmp = [&](uint16_t target) {
+            emit({ 0x4C, static_cast<uint8_t>(target & 0xFF), static_cast<uint8_t>(target >> 8) });
+        };
+        auto patchRel = [&](size_t branchOpIdx) {
+            const int delta = static_cast<int>(pc) - static_cast<int>(branchOpIdx + 2);
+            pgm[branchOpIdx + 1] = static_cast<uint8_t>(delta & 0xFF);
+        };
+
+        const std::array<int, 12> voiceIndices{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+        std::for_each(voiceIndices.begin(), voiceIndices.end(), [&](int v) {
+            const uint8_t pair = static_cast<uint8_t>(v >> 1);
+            const uint8_t oddBit = (v & 1) ? 0x80u : 0x00u;
+            const uint8_t opOff = static_cast<uint8_t>(((v & 1) ? 0x10u : 0x00u) + pair);
+            emitSta(static_cast<uint16_t>(0x0220u + pair), static_cast<uint8_t>(oddBit | 0x40u));
+            emitSta(static_cast<uint16_t>(0x0228u + pair), static_cast<uint8_t>(oddBit | ((4027 >> 6) & 0x1F)));
+            emitSta(static_cast<uint16_t>(0x0230u + pair), static_cast<uint8_t>(oddBit | (4027 & 0x3F)));
+            emitSta(static_cast<uint16_t>(0x0238u + pair), static_cast<uint8_t>(oddBit | (((4027 >> 11) & 3) << 5) | (4 << 2)));
+            emitSta(static_cast<uint16_t>(0x0240u + opOff), 0x01u);
+            emitSta(static_cast<uint16_t>(0x0260u + opOff), 0x7Fu);
+            emitSta(static_cast<uint16_t>(0x0280u + opOff), 0x3Fu);
+            emitSta(static_cast<uint16_t>(0x0248u + opOff), 0x01u);
+            emitSta(static_cast<uint16_t>(0x0268u + opOff), 0x18u);
+            emitSta(static_cast<uint16_t>(0x0288u + opOff), 0x3Fu);
+            emitSta(static_cast<uint16_t>(0x02A8u + opOff), 0x00u);
+            emitSta(static_cast<uint16_t>(0x02C8u + opOff), 0x00u);
+            emitSta(static_cast<uint16_t>(0x02E8u + opOff), 0x0Fu);
+            emit({ 0xA9, 0xFF, 0x85, static_cast<uint8_t>(0x30 + v) });
+        });
+        const std::array<uint8_t, 10> clrZp{ 0x00, 0x01, 0x02, 0x03, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25 };
+        std::for_each(clrZp.begin(), clrZp.end(), [&](uint8_t zp) { emit({ 0x64, zp }); });
+
+        const uint16_t loopAddr = static_cast<uint16_t>(0x8000u + pc);
+        emit({ 0xAD, 0x21, 0x03, 0x10, 0xFB });
+        emit({ 0xAD, 0x20, 0x03 });
+        const size_t brData = pc;
+        emit({ 0x10, 0x00 });
+        emit({ 0x85, 0x00, 0xA9, 0x01, 0x85, 0x03 });
+        emitJmp(loopAddr);
+
+        patchRel(brData);
+        emit({ 0xA6, 0x03, 0xE0, 0x01 });
+        const size_t brNotD1 = pc;
+        emit({ 0xD0, 0x00 });
+        emit({ 0x85, 0x01, 0xE6, 0x03 });
+        emitJmp(loopAddr);
+
+        patchRel(brNotD1);
+        emit({ 0xE0, 0x02, 0xF0, 0x03 });
+        emitJmp(loopAddr);
+        emit({ 0x85, 0x02, 0xC6, 0x03 });
+
+        emit({ 0xA5, 0x00, 0xC9, 0x90 });
+        const size_t brCheckOff = pc;
+        emit({ 0xD0, 0x00 });
+        emit({ 0xA5, 0x02 });
+        const size_t brVelZero = pc;
+        emit({ 0xF0, 0x00 });
+
+        emit({ 0xA2, 0x00 });
+        const uint16_t findFreeAddr = static_cast<uint16_t>(0x8000u + pc);
+        emit({ 0xB5, 0x30, 0xC9, 0xFF });
+        const size_t brFoundFree = pc;
+        emit({ 0xF0, 0x00 });
+        emit({ 0xE8, 0xE0, 0x0C });
+        const size_t brNextFree = pc;
+        emit({ 0xD0, 0x00 });
+        pgm[brNextFree + 1] = static_cast<uint8_t>((static_cast<int>(findFreeAddr - 0x8000u) - static_cast<int>(brNextFree + 2)) & 0xFF);
+        emitJmp(loopAddr);
+
+        patchRel(brFoundFree);
+        emit({ 0xA5, 0x01, 0x95, 0x30, 0x8A, 0xA8, 0x4A, 0xAA, 0x98, 0x29, 0x01 });
+        const size_t brOddOn = pc;
+        emit({ 0xD0, 0x00 });
+        emit({ 0xA9, 0x18 });
+        const size_t brApplyOn = pc;
+        emit({ 0x80, 0x00 });
+        patchRel(brOddOn);
+        emit({ 0xA9, 0x60 });
+        patchRel(brApplyOn);
+        emit({ 0x15, 0x20, 0x95, 0x20, 0x85, 0x04, 0x8A, 0x05, 0x04, 0x8D, 0x08, 0x02 });
+        emitJmp(loopAddr);
+
+        patchRel(brCheckOff);
+        emit({ 0xC9, 0x80, 0xF0, 0x03 });
+        emitJmp(loopAddr);
+        patchRel(brVelZero);
+        emit({ 0xA2, 0x00 });
+        const uint16_t findNoteAddr = static_cast<uint16_t>(0x8000u + pc);
+        emit({ 0xB5, 0x30, 0xC5, 0x01 });
+        const size_t brFoundNote = pc;
+        emit({ 0xF0, 0x00 });
+        emit({ 0xE8, 0xE0, 0x0C });
+        const size_t brNextNote = pc;
+        emit({ 0xD0, 0x00 });
+        pgm[brNextNote + 1] = static_cast<uint8_t>((static_cast<int>(findNoteAddr - 0x8000u) - static_cast<int>(brNextNote + 2)) & 0xFF);
+        emitJmp(loopAddr);
+
+        patchRel(brFoundNote);
+        emit({ 0xA9, 0xFF, 0x95, 0x30, 0x8A, 0xA8, 0x4A, 0xAA, 0x98, 0x29, 0x01 });
+        const size_t brOddOff = pc;
+        emit({ 0xD0, 0x00 });
+        emit({ 0xA9, 0xE7 });
+        const size_t brApplyOff = pc;
+        emit({ 0x80, 0x00 });
+        patchRel(brOddOff);
+        emit({ 0xA9, 0x9F });
+        patchRel(brApplyOff);
+        emit({ 0x35, 0x20, 0x95, 0x20, 0x85, 0x04, 0x8A, 0x05, 0x04, 0x8D, 0x08, 0x02 });
+        emitJmp(loopAddr);
+        pgm[0x7FFC] = 0x00; pgm[0x7FFD] = 0x80;
+        tmpPgm.replaceWithData(pgm.data(), pgm.size());
+
+        OpenPSS480AudioProcessor p24;
+        juce::String loadMsg;
+        if (!p24.loadRomFile(tmpPgm, loadMsg)) {
+            std::printf("UI TEST FAIL: 24-voice synthetic ROM load failed: %s\n", loadMsg.toRawUTF8());
+            return 1;
+        }
+        auto ext24 = p24.getExtendedSettings();
+        ext24.rt.turboMidi = true;
+        p24.applyExtendedSettings(ext24);
+        p24.prepareToPlay(48000.0, 512);
+        juce::AudioBuffer<float> block24(2, 512);
+
+        auto pumpBlocks24 = [&](int count, juce::MidiBuffer firstMidi) {
+            int i = 0;
+            while (i < count) {
+                juce::MidiBuffer m;
+                if (i == 0) m.swapWith(firstMidi);
+                p24.processBlock(block24, m);
+                ++i;
+            }
+        };
+
+        // 1. Single note must stay on primary board 0 while board 1 remains idle.
+        juce::MidiBuffer oneNoteOn;
+        oneNoteOn.addEvent(juce::MidiMessage::noteOn(1, 48, uint8_t(100)), 0);
+        pumpBlocks24(4, std::move(oneNoteOn));
+        const auto singleCounts = p24.boardActiveVoiceCountsForTest();
+        const float singlePeak = block24.getMagnitude(0, 512);
+        if (singleCounts[0] != 1 || singleCounts[1] != 0 || p24.isSecondaryBoardActiveForTest()
+            || !std::isfinite(singlePeak) || singlePeak < 0.02f) {
+            std::printf("UI TEST FAIL: single note woke secondary board or misrouted (%d/%d active2=%d peak=%.4f)\n",
+                        singleCounts[0], singleCounts[1], p24.isSecondaryBoardActiveForTest() ? 1 : 0, singlePeak);
+            return 1;
+        }
+
+        // 2. Add 23 more simultaneous notes -> 12 voices on board 0 + 12 voices on board 1 = 24 total.
+        juce::MidiBuffer rest23;
+        int n = 49;
+        while (n < 72) {
+            rest23.addEvent(juce::MidiMessage::noteOn(1, n, uint8_t(100)), 0);
+            ++n;
+        }
+        pumpBlocks24(8, std::move(rest23));
+        const auto fullCounts = p24.boardActiveVoiceCountsForTest();
+        const int fullTelVoices = p24.getTelemetry().activeFmVoices;
+        const float chordPeak = block24.getMagnitude(0, 512);
+        if (fullCounts[0] != 12 || fullCounts[1] != 12 || fullTelVoices != 24
+            || !p24.isSecondaryBoardActiveForTest() || !std::isfinite(chordPeak) || chordPeak <= singlePeak) {
+            std::printf("UI TEST FAIL: 24-voice chord expected 12+12=24, got %d+%d (tel=%d active2=%d peak=%.4f)\n",
+                        fullCounts[0], fullCounts[1], fullTelVoices, p24.isSecondaryBoardActiveForTest() ? 1 : 0, chordPeak);
+            return 1;
+        }
+
+        // 3. Release only odd-indexed notes (49, 51, ..., 71 -> owned by board 1) and confirm board 1 returns to idle
+        //    while board 0 keeps all 12 of its notes sounding.
+        juce::MidiBuffer releaseBoard1;
+        int oddNote = 49;
+        while (oddNote < 72) {
+            releaseBoard1.addEvent(juce::MidiMessage::noteOff(1, oddNote), 0);
+            oddNote += 2;
+        }
+        pumpBlocks24(24, std::move(releaseBoard1));
+        const auto halfCounts = p24.boardActiveVoiceCountsForTest();
+        if (halfCounts[0] != 12 || halfCounts[1] != 0 || p24.isSecondaryBoardActiveForTest()) {
+            std::printf("UI TEST FAIL: releasing board 1 notes expected 12+0 idle, got %d+%d (active2=%d)\n",
+                        halfCounts[0], halfCounts[1], p24.isSecondaryBoardActiveForTest() ? 1 : 0);
+            return 1;
+        }
+
+        // 4. Release remaining board 0 notes -> 0 + 0 voices.
+        juce::MidiBuffer releaseBoard0;
+        int evenNote = 48;
+        while (evenNote < 72) {
+            releaseBoard0.addEvent(juce::MidiMessage::noteOff(1, evenNote), 0);
+            evenNote += 2;
+        }
+        pumpBlocks24(16, std::move(releaseBoard0));
+        const auto endCounts = p24.boardActiveVoiceCountsForTest();
+        if (endCounts[0] != 0 || endCounts[1] != 0) {
+            std::printf("UI TEST FAIL: final release left voices active (%d+%d)\n", endCounts[0], endCounts[1]);
+            return 1;
+        }
+        std::printf("  24-voice 2-board routing & idle gating OK (1+0 -> 12+12 -> 12+0 idle -> 0+0).\n");
     }
 
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");

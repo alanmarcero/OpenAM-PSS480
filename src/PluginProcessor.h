@@ -17,12 +17,16 @@
 
 #include <array>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 class OpenPSS480AudioProcessor : public juce::AudioProcessor, private juce::Timer {
 public:
+    static constexpr int kNumBoards = 2;
+    static constexpr int kTotalFmVoices = pss480::YM3420Fm::kNumVoices * kNumBoards;
+
     OpenPSS480AudioProcessor();
     ~OpenPSS480AudioProcessor() override;
 
@@ -100,7 +104,7 @@ public:
         float pitchWheel = 0.0f;
         float modWheel = 0.0f;
         uint8_t pitchWheelAdc = 0x40;
-        std::array<pss480::YM3420Fm::VoiceTelemetry, 12> fmVoices{};
+        std::array<pss480::YM3420Fm::VoiceTelemetry, kTotalFmVoices> fmVoices{};
         std::array<float, 256> scope{};
         std::array<bool, 49> activeKeys{};
     };
@@ -153,6 +157,14 @@ public:
         std::lock_guard<std::mutex> lock(boardMutex_);
         return board_.isButtonDown(row, col);
     }
+    bool isSecondaryBoardActiveForTest() const {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        return board2WasActive_;
+    }
+    std::array<int, kNumBoards> boardActiveVoiceCountsForTest() const {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        return { board_.fm().activeVoiceCount(), secondary_->board.fm().activeVoiceCount() };
+    }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -182,12 +194,27 @@ private:
     void drainMidiTxLocked(juce::MidiBuffer& midiMessages, int samplePos);
     void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
     void warmBootLocked(bool preserveSram);
+    void clearBoardRoutingLocked() noexcept;
+    bool hasBoard2ActivityLocked() const noexcept;
+    void sendControlToSecondaryLocked(const uint8_t* data, size_t len) noexcept;
     void publishTelemetryLocked();
     bool loadFromZipFile(const juce::File& zipFile, bool& gotPgm, bool& gotWave);
     juce::MemoryBlock capturePatchStateBlock(bool tryLock = false);
     void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
+    struct SecondaryBoard {
+        static constexpr int kChunkSize = 256;
+        pss480::PSS480Board board;
+        std::array<float, kChunkSize> mainL{};
+        std::array<float, kChunkSize> mainR{};
+        std::array<float, kChunkSize> fmL{};
+        std::array<float, kChunkSize> fmR{};
+        std::array<float, kChunkSize> drL{};
+        std::array<float, kChunkSize> drR{};
+    };
+
     pss480::PSS480Board board_;
+    std::unique_ptr<SecondaryBoard> secondary_;
     mutable std::mutex boardMutex_;
 
     // Lock-free UI -> Audio queues & audio-thread delayed queue (zero heap allocs)
@@ -285,6 +312,14 @@ private:
     std::array<std::atomic<bool>, 49> uiActiveKeys_{};
     std::array<uint64_t, 16> activeNotesChLo_{};
     std::array<uint64_t, 16> activeNotesChHi_{};
+    std::array<std::array<int8_t, 128>, 16> noteBoardOwner_{};
+    std::array<int, kNumBoards> boardHeldCount_{};
+    std::array<uint8_t, 16> nextBoardForCh_{};
+    std::array<bool, 16> sustainDown_{};
+    int board2SyncSamples_ = 0;
+    int board2TailSamples_ = 0;
+    bool board2WasActive_ = false;
+    bool board2PanelEditDirty_ = false;
     void releaseTrackedNotesLocked(int channelFilter);
     void releaseAllNotesLocked();
     suite::LastSessionState lastSession_{ *this, "OpenAM-PSS480" };

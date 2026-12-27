@@ -240,7 +240,10 @@ public:
             || exeLower == "auvaltool"
             || exeLower.contains("pluginval")
             || exeLower.contains("vst3plugintesthost")
-            || exeLower.contains("openpss480shot");
+            || exeLower.contains("openpss480shot")
+            || exeLower == "python"
+            || exeLower.startsWith("python3")
+            || exeLower == "pythonw";
     }
 
 private:

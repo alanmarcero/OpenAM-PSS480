@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <numeric>
 #include <sstream>
 
 namespace {
@@ -138,8 +140,10 @@ OpenPSS480AudioProcessor::OpenPSS480AudioProcessor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)
                          .withOutput("FM Synth Out", juce::AudioChannelSet::stereo(), false)
                          .withOutput("RYP7 Drums Out", juce::AudioChannelSet::stereo(), false)),
-      apvts(*this, nullptr, "OpenPSS480Params", createParameterLayout()) {
+      apvts(*this, nullptr, "OpenPSS480Params", createParameterLayout()),
+      secondary_(std::make_unique<SecondaryBoard>()) {
     (void)suite::StandaloneAudioBridge::instance();
+    clearBoardRoutingLocked();
     for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
     ccMasterGain_ = midiCc_.findEntry("masterGain");
     ccFmMix_ = midiCc_.findEntry("fmMix");
@@ -209,10 +213,47 @@ void OpenPSS480AudioProcessor::timerCallback() {
     }
 }
 
+void OpenPSS480AudioProcessor::clearBoardRoutingLocked() noexcept {
+    std::for_each(noteBoardOwner_.begin(), noteBoardOwner_.end(),
+                  [](auto& notes) { notes.fill(-1); });
+    boardHeldCount_.fill(0);
+    nextBoardForCh_.fill(0);
+    sustainDown_.fill(false);
+    activeNotesChLo_.fill(0);
+    activeNotesChHi_.fill(0);
+    board2SyncSamples_ = 0;
+    board2TailSamples_ = 0;
+    board2WasActive_ = false;
+    board2PanelEditDirty_ = false;
+}
+
+bool OpenPSS480AudioProcessor::hasBoard2ActivityLocked() const noexcept {
+    if (!secondary_->board.hasProgramRom())
+        return false;
+    return boardHeldCount_[1] > 0
+        || secondary_->board.fm().activeVoiceCount() > 0
+        || secondary_->board.hasPendingMidiRx()
+        || secondary_->board.hasAnySwitchDown()
+        || board2SyncSamples_ > 0
+        || board2TailSamples_ > 0;
+}
+
+void OpenPSS480AudioProcessor::sendControlToSecondaryLocked(const uint8_t* data, size_t len) noexcept {
+    if (!secondary_->board.hasProgramRom() || data == nullptr || len == 0)
+        return;
+    secondary_->board.sendMidiBytes(data, len);
+    const int syncWindow = std::max(1, static_cast<int>(currentSampleRate_ * 0.06));
+    board2SyncSamples_ = std::max(board2SyncSamples_, syncWindow);
+}
+
 void OpenPSS480AudioProcessor::warmBootLocked(bool preserveSram) {
     board_.reset(preserveSram);
     midiOut_.reset();
-    if (!board_.hasProgramRom()) return;
+    if (!board_.hasProgramRom()) {
+        secondary_->board.reset(preserveSram);
+        clearBoardRoutingLocked();
+        return;
+    }
     const int bootSamples = static_cast<int>(pss480::YM3420Fm::kSampleRateHz * 0.75);
     for (int i = 0; i < bootSamples; ++i) {
         float l = 0.0f, r = 0.0f;
@@ -246,6 +287,9 @@ void OpenPSS480AudioProcessor::warmBootLocked(bool preserveSram) {
         }
         board_.setTurboMidi(prevTurbo);
     }
+    // Clone post-boot board 0 into board 1 so startup cost stays 1x and initial state matches exactly.
+    secondary_->board = board_;
+    clearBoardRoutingLocked();
     currentVoiceAtomic_.store(std::clamp(board_.currentVoiceNumber(), 0, 99), std::memory_order_relaxed);
 }
 
@@ -270,10 +314,23 @@ void OpenPSS480AudioProcessor::publishTelemetryLocked() {
     t.synthParam = board_.currentSynthParam();
     t.rhythmPlaying = board_.isRhythmPlaying();
     t.stereoSymphonic = board_.stereoSymphonicEnabled();
-    t.activeFmVoices = board_.fm().activeVoiceCount();
+    t.activeFmVoices = board_.fm().activeVoiceCount() + secondary_->board.fm().activeVoiceCount();
     t.activeDrumMask = board_.ryp7().activeWaveMask();
-    for (int v = 0; v < 12; ++v) t.fmVoices[v] = board_.fm().getVoiceTelemetry(v);
+    int voiceIdx = 0;
+    std::generate(t.fmVoices.begin(), t.fmVoices.begin() + pss480::YM3420Fm::kNumVoices, [&]() {
+        return board_.fm().getVoiceTelemetry(voiceIdx++);
+    });
+    voiceIdx = 0;
+    std::generate(t.fmVoices.begin() + pss480::YM3420Fm::kNumVoices, t.fmVoices.end(), [&]() {
+        return secondary_->board.fm().getVoiceTelemetry(voiceIdx++);
+    });
     board_.copyScopeBuffer(t.scope.data(), static_cast<int>(t.scope.size()));
+    if (board2WasActive_) {
+        std::array<float, 256> scope2{};
+        secondary_->board.copyScopeBuffer(scope2.data(), static_cast<int>(scope2.size()));
+        std::transform(t.scope.begin(), t.scope.end(), scope2.begin(), t.scope.begin(),
+                       [](float a, float b) { return std::clamp(a + b, -1.0f, 1.0f); });
+    }
     currentVoiceAtomic_.store(std::clamp(t.voiceNumber, 0, 99), std::memory_order_relaxed);
     telemetryBuf_.publish(t);
 }
@@ -317,6 +374,7 @@ bool OpenPSS480AudioProcessor::loadFromZipFile(const juce::File& zipFile, bool& 
         gotPgm = true;
     }
     if (!waveBytes.empty() && board_.loadWaveRom(waveBytes.data(), waveBytes.size())) {
+        secondary_->board.loadWaveRom(waveBytes.data(), waveBytes.size());
         waveLoaded_.store(true, std::memory_order_relaxed);
         wavePath_ = zipFile.getFullPathName();
         gotWave = true;
@@ -368,6 +426,7 @@ bool OpenPSS480AudioProcessor::loadRomFile(const juce::File& file, juce::String&
         }
     } else if (mb.getSize() == pss480::PSS480Board::kWaveRomSize) {
         if (board_.loadWaveRom(ptr, mb.getSize())) {
+            secondary_->board.loadWaveRom(ptr, mb.getSize());
             waveLoaded_.store(true, std::memory_order_relaxed);
             wavePath_ = file.getFullPathName();
             publishTelemetryLocked();
@@ -428,6 +487,8 @@ bool OpenPSS480AudioProcessor::importNvramBackup(const juce::File& file) {
     std::lock_guard<std::mutex> lock(boardMutex_);
     board_.loadSramState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
     if (board_.hasProgramRom()) warmBootLocked(true);
+    if (!board_.hasProgramRom())
+        secondary_->board.loadSramState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
     publishTelemetryLocked();
     lastSession_.markDirty();
     return true;
@@ -491,7 +552,7 @@ suite::HardwareRomInfo OpenPSS480AudioProcessor::buildHardwareRomInfo() const {
         ? (waveLoaded_.load(std::memory_order_relaxed) ? "YM3420 OPU + YM3419 RYP7 Online" : "YM3420 OPU Online (Wave ROM missing)")
         : "No ROM Loaded";
     info.dspTelemetry = juce::String::formatted(
-        "65C02 @ 1.375 MHz + YM3420 12v FM @ 57.29 kHz + RYP7 PCM | Load %.1f%%", lastCpuPct_);
+        "65C02 @ 1.375 MHz + 2x YM3420 24v FM @ 57.29 kHz + RYP7 PCM | Load %.1f%%", lastCpuPct_);
     return info;
 }
 
@@ -521,32 +582,47 @@ void OpenPSS480AudioProcessor::releaseTrackedNotesLocked(int channelFilter) {
         const auto idx = static_cast<size_t>(ch);
         const uint64_t lo = activeNotesChLo_[idx];
         const uint64_t hi = activeNotesChHi_[idx];
+        const bool hadSustain = sustainDown_[idx];
         activeNotesChLo_[idx] = 0;
         activeNotesChHi_[idx] = 0;
-        if (channelFilter < 0 && lo == 0 && hi == 0 && ch != 0) continue;
+        sustainDown_[idx] = false;
+        if (channelFilter < 0 && lo == 0 && hi == 0 && !hadSustain && ch != 0) continue;
         const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
         board_.sendMidiBytes(susOff, 3);
+        if (hadSustain || hasBoard2ActivityLocked())
+            sendControlToSecondaryLocked(susOff, 3);
+        auto releaseTrackedBit = [&](int note) {
+            const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(note), 0u };
+            const int8_t owner = noteBoardOwner_[idx][static_cast<size_t>(note)];
+            noteBoardOwner_[idx][static_cast<size_t>(note)] = -1;
+            if (owner >= 0)
+                boardHeldCount_[static_cast<size_t>(owner)] = std::max(0, boardHeldCount_[static_cast<size_t>(owner)] - 1);
+            if (owner == 1) {
+                sendControlToSecondaryLocked(off, 3);
+                return;
+            }
+            board_.sendMidiBytes(off, 3);
+        };
         for (int n = 0; n < 64; ++n) {
-            if ((lo >> n) & 1ULL) {
-                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n), 0u };
-                board_.sendMidiBytes(off, 3);
-            }
-            if ((hi >> n) & 1ULL) {
-                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n + 64), 0u };
-                board_.sendMidiBytes(off, 3);
-            }
+            if ((lo >> n) & 1ULL) releaseTrackedBit(n);
+            if ((hi >> n) & 1ULL) releaseTrackedBit(n + 64);
         }
     }
 }
 
 void OpenPSS480AudioProcessor::releaseAllNotesLocked() {
     board_.releaseAllKeys();
+    secondary_->board.releaseAllKeys();
     for (auto& k : uiActiveKeys_) k.store(false, std::memory_order_relaxed);
     releaseTrackedNotesLocked(-1);
     const uint8_t cc123[3] = { 0xB0, 0x7B, 0x00 };
     const uint8_t cc120[3] = { 0xB0, 0x78, 0x00 };
     board_.sendMidiBytes(cc123, 3);
     board_.sendMidiBytes(cc120, 3);
+    if (hasBoard2ActivityLocked()) {
+        sendControlToSecondaryLocked(cc123, 3);
+        sendControlToSecondaryLocked(cc120, 3);
+    }
     safetyLimiter_.reset();
     resetAuxDelaysLocked();
 }
@@ -771,33 +847,58 @@ void OpenPSS480AudioProcessor::allNotesOff() {
 void OpenPSS480AudioProcessor::drainPendingCommandsLocked(int numSamples) {
     // 1. Drain lock-free SPSC SysEx bytes directly into board UART ring
     uint8_t sxByte = 0;
-    while (sysexTxFifo_.pop(sxByte))
+    while (sysexTxFifo_.pop(sxByte)) {
         board_.sendMidiByte(sxByte);
+        sendControlToSecondaryLocked(&sxByte, 1);
+    }
 
+    const int syncWindow = std::max(1, static_cast<int>(currentSampleRate_ * 0.08));
     auto executeCmd = [&](const PendingCmd& c) {
         switch (c.type) {
-            case PendingCmd::Type::PanelButton:
+            case PendingCmd::Type::PanelButton: {
                 board_.setButtonRaw(c.a, c.b, c.flag);
+                // Keep rhythm, accompaniment, sync-break, and demo exclusively on primary board 0.
+                const bool isRhythmOnly = (c.a == 8)
+                                       || (c.a == 1 && c.b == 5)
+                                       || (c.a == 0 && c.b >= 5)
+                                       || (c.a == 7 && c.b == 7);
+                if (!isRhythmOnly && secondary_->board.hasProgramRom()) {
+                    secondary_->board.setButtonRaw(c.a, c.b, c.flag);
+                    board2SyncSamples_ = std::max(board2SyncSamples_, syncWindow);
+                    board2PanelEditDirty_ = true;
+                }
                 break;
+            }
             case PendingCmd::Type::KeyMatrix:
                 board_.setKeyMatrixRaw(c.a, c.b, c.flag);
+                if (c.a == 10 && (c.b == 6 || c.b == 7) && secondary_->board.hasProgramRom()) {
+                    secondary_->board.setKeyMatrixRaw(c.a, c.b, c.flag);
+                    board2SyncSamples_ = std::max(board2SyncSamples_, syncWindow);
+                    board2PanelEditDirty_ = true;
+                }
                 break;
             case PendingCmd::Type::KeyNote:
                 board_.setKeyDown(c.a, c.flag);
                 if (c.a >= 36 && c.a <= 84) uiActiveKeys_[c.a - 36].store(c.flag, std::memory_order_relaxed);
                 break;
             case PendingCmd::Type::PitchWheel: {
-                board_.setPitchWheel(static_cast<uint8_t>(c.a & 0x7F));
+                const uint8_t adc7 = static_cast<uint8_t>(c.a & 0x7F);
+                board_.setPitchWheel(adc7);
+                secondary_->board.setPitchWheel(adc7);
                 const uint8_t pbMsg[3] = {
                     0xE0,
                     static_cast<uint8_t>(c.b & 0x7F),
                     static_cast<uint8_t>((c.b >> 7) & 0x7F)
                 };
                 board_.sendMidiBytes(pbMsg, 3);
+                sendControlToSecondaryLocked(pbMsg, 3);
                 break;
             }
             case PendingCmd::Type::MidiShort:
-                if (c.midiLen > 0) board_.sendMidiBytes(c.midiBytes, c.midiLen);
+                if (c.midiLen > 0) {
+                    board_.sendMidiBytes(c.midiBytes, c.midiLen);
+                    sendControlToSecondaryLocked(c.midiBytes, c.midiLen);
+                }
                 break;
             case PendingCmd::Type::Reset:
                 delayedCmdCount_ = 0;
@@ -948,11 +1049,20 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     notesReleasedForBypass_ = false;
 
     const auto rt = rtSettings_.read();
+    const float masterGain = MidiCcMapping::valueForEntry(ccMasterGain_);
+    const float fmMix = MidiCcMapping::valueForEntry(ccFmMix_);
+    const float drumMix = MidiCcMapping::valueForEntry(ccDrumMix_);
+    const bool analogFilter = MidiCcMapping::valueForEntry(ccAnalogFilter_) >= 0.5f;
     board_.setTurboMidi(rt.turboMidi);
-    board_.setMasterGain(MidiCcMapping::valueForEntry(ccMasterGain_));
-    board_.setFmMix(MidiCcMapping::valueForEntry(ccFmMix_));
-    board_.setDrumMix(MidiCcMapping::valueForEntry(ccDrumMix_));
-    board_.setAnalogFilterEnabled(MidiCcMapping::valueForEntry(ccAnalogFilter_) >= 0.5f);
+    board_.setMasterGain(masterGain);
+    board_.setFmMix(fmMix);
+    board_.setDrumMix(drumMix);
+    board_.setAnalogFilterEnabled(analogFilter);
+    secondary_->board.setTurboMidi(rt.turboMidi);
+    secondary_->board.setMasterGain(masterGain);
+    secondary_->board.setFmMix(fmMix);
+    secondary_->board.setDrumMix(drumMix);
+    secondary_->board.setAnalogFilterEnabled(analogFilter);
 
     const float pwVal = std::clamp(MidiCcMapping::valueForEntry(ccPitchWheel_), -1.0f, 1.0f);
     if (std::abs(pwVal - lastPitchWheelApvts_) > 0.002f) {
@@ -961,8 +1071,10 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         const uint8_t adc7 = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((pwVal + 1.0f) * 63.5f)), 0, 127));
         const int pb14 = std::clamp(static_cast<int>(std::lround((pwVal + 1.0f) * 8191.5f)), 0, 16383);
         board_.setPitchWheel(adc7);
+        secondary_->board.setPitchWheel(adc7);
         const uint8_t pbMsg[3] = { 0xE0, static_cast<uint8_t>(pb14 & 0x7F), static_cast<uint8_t>((pb14 >> 7) & 0x7F) };
         board_.sendMidiBytes(pbMsg, 3);
+        sendControlToSecondaryLocked(pbMsg, 3);
     }
     const float mwVal = std::clamp(MidiCcMapping::valueForEntry(ccModWheel_), 0.0f, 1.0f);
     const int mwCc = std::clamp(static_cast<int>(std::lround(mwVal * 127.0f)), 0, 127);
@@ -975,10 +1087,12 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         modWheelNorm_.store(mwVal, std::memory_order_relaxed);
         const uint8_t modMsg[3] = { 0xB0, 0x01, static_cast<uint8_t>(mwCc) };
         board_.sendMidiBytes(modMsg, 3);
+        sendControlToSecondaryLocked(modMsg, 3);
     }
     if (hostModWheelMsg_[0] != 0 && modWheelCcWait_ == 0) {
         modWheelCcWait_ = static_cast<int>(currentSampleRate_ / 100.0);
         board_.sendMidiBytes(hostModWheelMsg_, 3);
+        sendControlToSecondaryLocked(hostModWheelMsg_, 3);
         hostModWheelMsg_[0] = 0;
     }
 
@@ -1018,12 +1132,36 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         drR = buffer.getWritePointer(chOff + 1);
     }
 
+    auto releaseMidiNote = [&](size_t ch, int note, const uint8_t (&msg3)[3]) {
+        const int n7 = note & 0x7F;
+        uint64_t& mask = (n7 < 64) ? activeNotesChLo_[ch] : activeNotesChHi_[ch];
+        mask &= ~(1ULL << (n7 & 63));
+        if (note >= 36 && note <= 84) uiActiveKeys_[note - 36].store(false, std::memory_order_relaxed);
+        const int8_t owner = noteBoardOwner_[ch][static_cast<size_t>(n7)];
+        if (owner < 0) {
+            board_.sendMidiBytes(msg3, 3);
+            if (hasBoard2ActivityLocked())
+                sendControlToSecondaryLocked(msg3, 3);
+            return;
+        }
+        noteBoardOwner_[ch][static_cast<size_t>(n7)] = -1;
+        boardHeldCount_[static_cast<size_t>(owner)] = std::max(0, boardHeldCount_[static_cast<size_t>(owner)] - 1);
+        if (owner == 1) {
+            sendControlToSecondaryLocked(msg3, 3);
+            const int tailHold = std::max(1, static_cast<int>(currentSampleRate_ * 0.05));
+            board2TailSamples_ = std::max(board2TailSamples_, tailHold);
+            return;
+        }
+        board_.sendMidiBytes(msg3, 3);
+    };
+
     auto handleMidiMsg = [&](const juce::MidiMessage& msg, int sampleOffset) {
         const int sz = msg.getRawDataSize();
         const uint8_t* raw = msg.getRawData();
         if (sz <= 0 || raw == nullptr) return;
         if (msg.isSysEx()) {
             board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+            sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
             return;
         }
         if (rt.midiChannelFilter > 0 && msg.getChannel() != rt.midiChannelFilter) return;
@@ -1040,6 +1178,8 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     uiActiveKeys_[k - 36].store(((m >> (k & 63)) & 1ULL) != 0, std::memory_order_relaxed);
                 }
                 board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+                if (hasBoard2ActivityLocked())
+                    sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
                 if (cc == 120) {
                     safetyLimiter_.reset();
                     resetAuxDelaysLocked();
@@ -1047,16 +1187,22 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 return;
             }
             if (cc == 121) {
+                sustainDown_[raw[0] & 0x0Fu] = false;
                 pitchWheelNorm_.store(0.0f, std::memory_order_relaxed);
                 modWheelNorm_.store(0.0f, std::memory_order_relaxed);
                 board_.setPitchWheel(0x40);
+                secondary_->board.setPitchWheel(0x40);
                 midiCc_.clearPerformance();
                 board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+                sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
                 return;
             }
             if (cc == 64 && rt.sustainInverted) {
-                uint8_t inv[3] = { raw[0], 64u, static_cast<uint8_t>(127 - val) };
+                const uint8_t invVal = static_cast<uint8_t>(127 - val);
+                sustainDown_[raw[0] & 0x0Fu] = invVal >= 64u;
+                uint8_t inv[3] = { raw[0], 64u, invVal };
                 board_.sendMidiBytes(inv, 3);
+                sendControlToSecondaryLocked(inv, 3);
                 return;
             }
             if (midiCc_.applyCc(cc, val)) return;
@@ -1066,13 +1212,17 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 std::copy(raw, raw + 3, hostModWheelMsg_);
                 return;
             }
+            if (cc == 64)
+                sustainDown_[raw[0] & 0x0Fu] = val >= 64;
             board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+            sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
             return;
         }
         if (msg.isProgramChange()) {
             if (rt.ignoreProgramChange) return;
             midiCc_.clearPerformance();
             board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+            sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
             return;
         }
         if (msg.isPitchWheel()) {
@@ -1082,8 +1232,11 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 : (static_cast<float>(pb14 - 8192) / 8191.0f);
             const float clamped = std::clamp(norm, -1.0f, 1.0f);
             pitchWheelNorm_.store(clamped, std::memory_order_relaxed);
-            board_.setPitchWheel(normToPitchAdc7(clamped));
+            const uint8_t adc7 = normToPitchAdc7(clamped);
+            board_.setPitchWheel(adc7);
+            secondary_->board.setPitchWheel(adc7);
             board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+            sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
             return;
         }
         if (msg.isNoteOn()) {
@@ -1092,32 +1245,134 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             const uint8_t vel = static_cast<uint8_t>(suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve));
             uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), vel };
             const size_t ch = raw[0] & 0x0Fu;
+            if (vel == 0) {
+                releaseMidiNote(ch, note, shaped);
+                return;
+            }
             const int n7 = note & 0x7F;
-            if (vel > 0) {
-                if (n7 < 64) activeNotesChLo_[ch] |= (1ULL << n7);
-                else         activeNotesChHi_[ch] |= (1ULL << (n7 - 64));
-            } else {
-                if (n7 < 64) activeNotesChLo_[ch] &= ~(1ULL << n7);
-                else         activeNotesChHi_[ch] &= ~(1ULL << (n7 - 64));
+            uint64_t& mask = (n7 < 64) ? activeNotesChLo_[ch] : activeNotesChHi_[ch];
+            mask |= (1ULL << (n7 & 63));
+            if (note >= 36 && note <= 84) uiActiveKeys_[note - 36].store(true, std::memory_order_relaxed);
+
+            int target = noteBoardOwner_[ch][static_cast<size_t>(n7)];
+            if (target < 0) {
+                const int load0 = std::max(boardHeldCount_[0], board_.fm().activeVoiceCount());
+                const int load1 = std::max(boardHeldCount_[1], secondary_->board.fm().activeVoiceCount());
+                // Prefer primary board 0 when completely idle or on percussion ch 16 so idle CPU stays 1x.
+                const bool usePrimary = (ch == 15)
+                                     || !secondary_->board.hasProgramRom()
+                                     || (load0 == 0 && load1 == 0)
+                                     || (load0 < load1)
+                                     || (load0 == load1 && nextBoardForCh_[ch] == 0);
+                target = usePrimary ? 0 : 1;
+                if (ch != 15)
+                    nextBoardForCh_[ch] = static_cast<uint8_t>(1 - target);
+                noteBoardOwner_[ch][static_cast<size_t>(n7)] = static_cast<int8_t>(target);
+                ++boardHeldCount_[static_cast<size_t>(target)];
+            }
+            if (target == 1) {
+                sendControlToSecondaryLocked(shaped, 3);
+                return;
             }
             midiOut_.hostNoteOn(shaped, sampleOffset, currentSampleRate_);
             board_.sendMidiBytes(shaped, 3);
-            if (note >= 36 && note <= 84) uiActiveKeys_[note - 36].store(vel > 0, std::memory_order_relaxed);
             return;
         }
         if (msg.isNoteOff(true)) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), raw[2] };
-            const size_t ch = raw[0] & 0x0Fu;
-            const int n7 = note & 0x7F;
-            if (n7 < 64) activeNotesChLo_[ch] &= ~(1ULL << n7);
-            else         activeNotesChHi_[ch] &= ~(1ULL << (n7 - 64));
-            board_.sendMidiBytes(shaped, 3);
-            if (note >= 36 && note <= 84) uiActiveKeys_[note - 36].store(false, std::memory_order_relaxed);
+            releaseMidiNote(raw[0] & 0x0Fu, note, shaped);
             return;
         }
         board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+        if (raw[0] < 0xF8u)
+            sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
+    };
+
+    auto renderBoards = [&](int offset, int len) {
+        if (len <= 0) return;
+        float* const segOutL = outL + offset;
+        float* const segOutR = outR ? (outR + offset) : nullptr;
+        float* const segFmL = fmL ? (fmL + offset) : nullptr;
+        float* const segFmR = fmR ? (fmR + offset) : nullptr;
+        float* const segDrL = drL ? (drL + offset) : nullptr;
+        float* const segDrR = drR ? (drR + offset) : nullptr;
+
+        board_.renderAudioMulti(segOutL, segOutR, segFmL, segFmR, segDrL, segDrR, len, currentSampleRate_);
+        if (!hasBoard2ActivityLocked()) {
+            board2WasActive_ = false;
+            return;
+        }
+        if (!board2WasActive_) {
+            secondary_->board.snapGainsToTargets();
+            board2WasActive_ = true;
+        }
+
+        float peak2 = 0.0f;
+        int done = 0;
+        while (done < len) {
+            const int chunk = std::min(len - done, SecondaryBoard::kChunkSize);
+            float* const b2MainL = secondary_->mainL.data();
+            float* b2MainR = nullptr;
+            if (segOutR != nullptr) b2MainR = secondary_->mainR.data();
+            float* b2FmL = nullptr;
+            float* b2FmR = nullptr;
+            if (segFmL != nullptr) b2FmL = secondary_->fmL.data();
+            if (segFmR != nullptr) b2FmR = secondary_->fmR.data();
+            float* b2DrL = nullptr;
+            float* b2DrR = nullptr;
+            if (segDrL != nullptr) b2DrL = secondary_->drL.data();
+            if (segDrR != nullptr) b2DrR = secondary_->drR.data();
+
+            secondary_->board.renderAudioMulti(b2MainL, b2MainR, b2FmL, b2FmR, b2DrL, b2DrR, chunk, currentSampleRate_);
+
+            auto mixInto = [chunk, done](float* base, const float* src) {
+                if (base == nullptr || src == nullptr) return;
+                float* const dst = base + done;
+                std::transform(dst, dst + chunk, src, dst, std::plus<float>{});
+            };
+            mixInto(segOutL, b2MainL);
+            mixInto(segOutR, b2MainR);
+            mixInto(segFmL, b2FmL);
+            mixInto(segFmR, b2FmR);
+            mixInto(segDrL, b2DrL);
+            mixInto(segDrR, b2DrR);
+
+            auto maxAbs = [](const float* buf, int count) {
+                return std::accumulate(buf, buf + count, 0.0f,
+                                       [](float acc, float s) { return std::max(acc, std::fabs(s)); });
+            };
+            peak2 = std::max(peak2, maxAbs(b2MainL, chunk));
+            if (b2MainR != nullptr)
+                peak2 = std::max(peak2, maxAbs(b2MainR, chunk));
+            done += chunk;
+        }
+
+        const int syncHold = std::max(1, static_cast<int>(currentSampleRate_ * 0.06));
+        const int tailHold = std::max(1, static_cast<int>(currentSampleRate_ * 0.05));
+        const bool pendingHw = secondary_->board.hasPendingMidiRx() || secondary_->board.hasAnySwitchDown();
+        if (pendingHw)
+            board2SyncSamples_ = std::max(board2SyncSamples_, syncHold);
+        if (!pendingHw && board2SyncSamples_ > 0) {
+            board2SyncSamples_ = std::max(0, board2SyncSamples_ - len);
+            if (board2SyncSamples_ == 0 && board2PanelEditDirty_) {
+                // Reconcile user banks + live 32-byte voice buffer and Symphonic relay
+                // in case key-repeat timing differed while the secondary board slept.
+                const auto& srcRam = board_.sram();
+                auto& dstRam = secondary_->board.sramMutable();
+                std::copy_n(srcRam.data() + 0x0580, 0x00C0, dstRam.data() + 0x0580);
+                secondary_->board.setStereoSymphonicEnabled(board_.stereoSymphonicEnabled());
+                board2PanelEditDirty_ = false;
+            }
+        }
+        const bool audioAlive = boardHeldCount_[1] > 0
+                             || secondary_->board.fm().activeVoiceCount() > 0
+                             || peak2 > 1.0e-5f;
+        if (audioAlive)
+            board2TailSamples_ = tailHold;
+        if (!audioAlive && board2TailSamples_ > 0)
+            board2TailSamples_ = std::max(0, board2TailSamples_ - len);
     };
 
     // Sample-accurate MIDI sub-block rendering!
@@ -1125,22 +1380,13 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     for (const auto metadata : midiMessages) {
         const int evPos = std::clamp(metadata.samplePosition, cursor, numSamples);
         if (evPos > cursor) {
-            const int len = evPos - cursor;
-            board_.renderAudioMulti(outL + cursor, outR ? outR + cursor : nullptr,
-                                    fmL ? fmL + cursor : nullptr, fmR ? fmR + cursor : nullptr,
-                                    drL ? drL + cursor : nullptr, drR ? drR + cursor : nullptr,
-                                    len, currentSampleRate_);
+            renderBoards(cursor, evPos - cursor);
             cursor = evPos;
         }
         handleMidiMsg(metadata.getMessage(), evPos);
     }
-    if (cursor < numSamples) {
-        const int len = numSamples - cursor;
-        board_.renderAudioMulti(outL + cursor, outR ? outR + cursor : nullptr,
-                                fmL ? fmL + cursor : nullptr, fmR ? fmR + cursor : nullptr,
-                                drL ? drL + cursor : nullptr, drR ? drR + cursor : nullptr,
-                                len, currentSampleRate_);
-    }
+    if (cursor < numSamples)
+        renderBoards(cursor, numSamples - cursor);
 
     // Master Volume + Safety Limiter on Main stereo output; align aux stems to PDC lookahead delay
     const auto activeLimiterMode = suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode);
@@ -1312,8 +1558,14 @@ void OpenPSS480AudioProcessor::setStateInformation(const void* data, int sizeInB
                         // Overlay live unsaved edit buffer AFTER warm boot so unsaved panel edits survive DAW reload!
                         if (liveB64.isNotEmpty()) {
                             juce::MemoryBlock mb;
-                            if (mb.fromBase64Encoding(liveB64))
+                            if (mb.fromBase64Encoding(liveB64)) {
                                 board_.loadLiveEditState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                                secondary_->board.loadLiveEditState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                                // Keep rhythm/accompaniment exclusive to primary board 0 after state restore.
+                                secondary_->board.sramMutable()[0x2107 - 0x2000] &= static_cast<uint8_t>(~0x05u);
+                                secondary_->board.releaseAllKeys();
+                                secondary_->board.releaseAllButtons();
+                            }
                         }
                         midiCc_.restoreState(root);
                         if (auto abTree = root.getChildWithName("OpenAMAbCompare"); abTree.isValid()) {
@@ -1730,6 +1982,22 @@ void OpenPSS480AudioProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb,
     if (const auto* lb = t.getProperty("live").getBinaryData(); lb != nullptr && lb->getSize() > 0) {
         std::lock_guard<std::mutex> lock(boardMutex_);
         board_.loadLiveEditState(static_cast<const uint8_t*>(lb->getData()), lb->getSize());
+        if (board_.hasProgramRom()) {
+            secondary_->board.loadSramState(board_.sram().data(), board_.sram().size());
+            secondary_->board.reset(true);
+            const int bootSamples = static_cast<int>(pss480::YM3420Fm::kSampleRateHz * 0.75);
+            int i = 0;
+            while (i++ < bootSamples) {
+                float l = 0.0f, r = 0.0f;
+                secondary_->board.stepNativeSample(l, r);
+            }
+            const auto& srcRam = board_.sram();
+            auto& dstRam = secondary_->board.sramMutable();
+            dstRam[0x054C] = srcRam[0x054C];
+            std::copy_n(srcRam.data() + 0x0580, 0x00C0, dstRam.data() + 0x0580);
+            secondary_->board.setStereoSymphonicEnabled(board_.stereoSymphonicEnabled());
+        }
+        clearBoardRoutingLocked();
         publishTelemetryLocked();
     }
 }

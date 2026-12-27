@@ -114,6 +114,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $vst3Bins = @(Get-ChildItem -File "build/OpenPSS480_artefacts/Release/VST3/OpenAM-PSS480.vst3/Contents/x86_64-win/*.vst3" -ErrorAction SilentlyContinue)
+          if ($vst3Bins.Count -eq 0 -or ($vst3Bins | Where-Object { $_.Length -le 0 }).Count -gt 0) {
+            throw "Windows VST3 binary missing or empty under build/OpenPSS480_artefacts/Release/VST3/OpenAM-PSS480.vst3/Contents/x86_64-win/"
+          }
           for ($i = 1; $i -le 6; $i++) {
             try { Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pluginval.zip; Expand-Archive pluginval.zip -DestinationPath pluginval; break }
             catch { if ($i -eq 6) { throw }; Start-Sleep -Seconds 10 }

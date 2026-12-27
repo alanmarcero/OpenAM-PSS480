@@ -104,11 +104,11 @@ void Pss480FmEditorOverlay::paint(juce::Graphics& g) {
         ? ("User Bank " + juce::String(lastTel_.voiceNumber - 99))
         : (juce::String(vIdx).paddedLeft('0', 2) + " " + juce::String(pss480::kVoiceNames[vIdx]));
     g.drawText("Active Voice: " + vName + "   |   Active FM Voices: " + juce::String(lastTel_.activeFmVoices)
-                   + "/12   |   Tempo: " + juce::String(lastTel_.tempoBpm) + " BPM   |   Multi-Out Buses: Main + FM Synth + RYP7 Drums",
+                   + "/24   |   Tempo: " + juce::String(lastTel_.tempoBpm) + " BPM   |   Multi-Out Buses: Main + FM Synth + RYP7 Drums",
                static_cast<int>(card.getX() + 18), static_cast<int>(card.getY() + 38),
                static_cast<int>(card.getWidth() - 120), 18, juce::Justification::centredLeft);
 
-    // Live 12-voice FM carrier/modulator telemetry bar deck
+    // Live 24-voice (2x12) FM carrier/modulator telemetry bar deck
     auto deck = card.reduced(18.0f).withTop(card.getY() + 150.0f).withBottom(card.getBottom() - 78.0f);
     g.setColour(juce::Colour(0xFF0E1319));
     g.fillRoundedRectangle(deck, 6.0f);
@@ -116,31 +116,36 @@ void Pss480FmEditorOverlay::paint(juce::Graphics& g) {
     g.drawRoundedRectangle(deck, 6.0f, 1.0f);
 
     const float colW = deck.getWidth() / 12.0f;
-    for (int i = 0; i < 12; ++i) {
-        const auto& v = lastTel_.fmVoices[static_cast<size_t>(i)];
-        auto cell = juce::Rectangle<float>(deck.getX() + i * colW + 4.0f, deck.getY() + 8.0f,
-                                           colW - 8.0f, deck.getHeight() - 16.0f);
+    const float rowH = (deck.getHeight() - 16.0f) * 0.5f;
+    int idx = 0;
+    std::for_each(lastTel_.fmVoices.begin(), lastTel_.fmVoices.end(), [&](const auto& v) {
+        const int row = idx / 12;
+        const int col = idx % 12;
+        auto cell = juce::Rectangle<float>(deck.getX() + col * colW + 4.0f,
+                                           deck.getY() + 6.0f + row * (rowH + 4.0f),
+                                           colW - 8.0f, rowH - 2.0f);
         g.setColour(v.keyOn ? juce::Colour(0xFF1A2A2D) : juce::Colour(0xFF131820));
         g.fillRoundedRectangle(cell, 4.0f);
         g.setColour(juce::Colour(0xFF8A98A8));
         g.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
-        g.drawText("V" + juce::String(i + 1), cell.removeFromTop(16.0f).toNearestInt(), juce::Justification::centred);
+        g.drawText("V" + juce::String(idx + 1), cell.removeFromTop(14.0f).toNearestInt(), juce::Justification::centred);
 
-        auto meterArea = cell.reduced(6.0f, 4.0f);
+        auto meterArea = cell.reduced(6.0f, 3.0f);
         auto modBar = meterArea.removeFromLeft(meterArea.getWidth() * 0.45f);
         meterArea.removeFromLeft(4.0f);
         auto carBar = meterArea;
 
-        auto drawBar = [&](juce::Rectangle<float> r, float lvl, juce::Colour col) {
+        auto drawBar = [&](juce::Rectangle<float> r, float lvl, juce::Colour barCol) {
             g.setColour(juce::Colour(0xFF222A33));
             g.fillRoundedRectangle(r, 2.0f);
             const float h = r.getHeight() * std::clamp(lvl, 0.0f, 1.0f);
-            g.setColour(col);
+            g.setColour(barCol);
             g.fillRoundedRectangle(r.withTop(r.getBottom() - h), 2.0f);
         };
         drawBar(modBar, v.modEnvLevel, juce::Colour(0xFFE6BA3C));
         drawBar(carBar, v.carEnvLevel, juce::Colour(0xFF4ECBB8));
-    }
+        ++idx;
+    });
 
     g.setColour(juce::Colour(0xFF8A98A8));
     g.setFont(juce::Font(juce::FontOptions(11.0f)));

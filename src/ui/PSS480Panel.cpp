@@ -1342,7 +1342,7 @@ void PSS480Panel::notifyControlHover(juce::Component* comp, bool entered) {
     } else if (comp == &fmSlider_) {
         id = "fmMix"; name = "FM Synth Level";
         val = juce::String(juce::roundToInt(fmSlider_.getValue() * 100.0)) + "%";
-        desc = "YM3420 12-voice 2-op FM synth mix level";
+        desc = "2x YM3420 24-voice 2-op FM synth mix level";
     } else if (comp == &drumSlider_) {
         id = "drumMix"; name = "RYP7 Drum Level";
         val = juce::String(juce::roundToInt(drumSlider_.getValue() * 100.0)) + "%";
@@ -2028,15 +2028,16 @@ void PSS480Panel::drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) c
 
     int bestVoice = 0;
     float bestScore = -1.0f;
-    for (int v = 0; v < 12; ++v) {
-        const auto& fv = telemetry_.fmVoices[v];
-        const float score = (fv.keyOn ? 2.0f : 0.0f) + fv.carEnvLevel + fv.modEnvLevel * 0.5f;
+    int vIdx = 0;
+    std::for_each(telemetry_.fmVoices.begin(), telemetry_.fmVoices.end(), [&](const auto& v) {
+        const float score = (v.keyOn ? 2.0f : 0.0f) + v.carEnvLevel + v.modEnvLevel * 0.5f;
         if (score > bestScore) {
             bestScore = score;
-            bestVoice = v;
+            bestVoice = vIdx;
         }
-    }
-    const auto& fv = telemetry_.fmVoices[bestVoice];
+        ++vIdx;
+    });
+    const auto& fv = telemetry_.fmVoices[static_cast<size_t>(bestVoice)];
 
     const juce::Rectangle<float> modBox(r.getX() + 7.0f, r.getY() + 27.0f, 122.0f, 59.0f);
     const juce::Rectangle<float> carBox(r.getRight() - 129.0f, r.getY() + 27.0f, 122.0f, 59.0f);
@@ -2107,25 +2108,30 @@ void PSS480Panel::drawFmSchematic(juce::Graphics& g, juce::Rectangle<float> r) c
     const auto polyR = juce::Rectangle<float>(r.getX() + 7.0f, r.getBottom() - 23.0f, r.getWidth() - 14.0f, 17.0f);
     g.setFont(makeCondensedFont(9.5f));
     g.setColour(kSilkSilver);
-    g.drawText("FM POLY " + pad2(telemetry_.activeFmVoices) + "/12",
+    g.drawText("FM POLY " + pad2(telemetry_.activeFmVoices) + "/24",
                polyR.withWidth(78.0f).toNearestInt(), juce::Justification::centredLeft);
 
     const float dotX0 = polyR.getX() + 82.0f;
     const float dotW = (polyR.getWidth() - 82.0f) / 12.0f;
-    for (int v = 0; v < 12; ++v) {
-        const auto& voice = telemetry_.fmVoices[v];
+    int dotIdx = 0;
+    std::for_each(telemetry_.fmVoices.begin(), telemetry_.fmVoices.end(), [&](const auto& voice) {
+        const int row = dotIdx / 12;
+        const int col = dotIdx % 12;
         const float lvl = std::clamp(voice.carEnvLevel, 0.0f, 1.0f);
-        const juce::Rectangle<float> dr(dotX0 + v * dotW + 1.5f, polyR.getY() + 3.5f, dotW - 3.0f, 10.5f);
+        const juce::Rectangle<float> dr(dotX0 + col * dotW + 1.5f, polyR.getY() + 2.5f + row * 6.5f, dotW - 3.0f, 5.0f);
         if (voice.keyOn || lvl > 0.03f) {
             const auto vc = voice.keyOn ? kPssMint : kPssGold.withAlpha(0.45f + 0.55f * lvl);
             g.setColour(vc.withAlpha(0.25f));
-            g.fillRoundedRectangle(dr.expanded(1.0f), 2.0f);
+            g.fillRoundedRectangle(dr.expanded(0.8f), 1.5f);
             g.setColour(vc);
-        } else {
-            g.setColour(juce::Colour(0xFF191F24));
+            g.fillRoundedRectangle(dr, 1.2f);
+            ++dotIdx;
+            return;
         }
-        g.fillRoundedRectangle(dr, 1.5f);
-    }
+        g.setColour(juce::Colour(0xFF191F24));
+        g.fillRoundedRectangle(dr, 1.2f);
+        ++dotIdx;
+    });
 }
 
 void PSS480Panel::drawOscilloscope(juce::Graphics& g, juce::Rectangle<float> r) const {
@@ -2692,10 +2698,10 @@ void PSS480Panel::drawKeyboard(juce::Graphics& g) const {
     g.fillRect(162.0f, 546.5f, 1138.0f, 1.5f);
 
     std::array<bool, 49> fmSounding{};
-    for (int v = 0; v < 12; ++v) {
-        const int n = fmVoiceToMidiNote(telemetry_.fmVoices[v]);
-        if (n >= 36 && n <= 84) fmSounding[n - 36] = true;
-    }
+    std::for_each(telemetry_.fmVoices.begin(), telemetry_.fmVoices.end(), [&](const auto& v) {
+        const int n = fmVoiceToMidiNote(v);
+        if (n >= 36 && n <= 84) fmSounding[static_cast<size_t>(n - 36)] = true;
+    });
 
     // 29 Warm vintage-ivory sculpted white keys with tasteful translucent coral-rose / mint-teal press illumination
     for (const auto& k : whiteKeys_) {

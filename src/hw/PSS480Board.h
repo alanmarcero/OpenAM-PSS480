@@ -57,6 +57,8 @@ public:
     void sendMidiBytes(const uint8_t* data, size_t len);
     void sendMidiByte(uint8_t byte);
     bool popMidiTxByte(uint8_t& outByte);
+    bool hasPendingMidiRx() const noexcept { return midiRxHead_ != midiRxTail_ || uartRxReady_; }
+    bool hasAnySwitchDown() const noexcept;
 
     // Keyboard Matrix (49/61 keys: MIDI 36..96 -> row=(96-note)/6, col=(96-note)%6)
     void setKeyDown(int midiNote, bool down);
@@ -77,6 +79,11 @@ public:
     void setMasterGain(float gain) { masterGain_ = gain; masterRamp_.moveTo(gain); }
     void setFmMix(float gain) { fmMix_ = gain; fmRamp_.moveTo(gain); }
     void setDrumMix(float gain) { drumMix_ = gain; drumRamp_.moveTo(gain); }
+    void snapGainsToTargets() noexcept {
+        masterRamp_.jumpTo(masterGain_);
+        fmRamp_.jumpTo(fmMix_);
+        drumRamp_.jumpTo(drumMix_);
+    }
     void setAnalogFilterEnabled(bool on) { analogFilterEnabled_ = on; }
     float masterGain() const { return masterGain_; }
     float fmMix() const { return fmMix_; }
@@ -91,6 +98,9 @@ public:
     }
     const std::array<uint8_t, 12>& displayLatches() const { return displayLatches_; }
     bool stereoSymphonicEnabled() const { return (port31B_ & 0x01) != 0; }
+    void setStereoSymphonicEnabled(bool on) noexcept {
+        port31B_ = static_cast<uint8_t>(on ? (port31B_ | 0x01u) : (port31B_ & ~0x01u));
+    }
 
     // Direct SRAM inspection (firmware RAM state, user voices, song memory)
     const std::array<uint8_t, kSramSize>& sram() const { return sram_; }

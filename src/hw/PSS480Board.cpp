@@ -553,6 +553,12 @@ bool PSS480Board::popMidiTxByte(uint8_t& outByte) {
     return true;
 }
 
+bool PSS480Board::hasAnySwitchDown() const noexcept {
+    const auto nonZero = [](uint8_t bits) { return bits != 0u; };
+    return std::any_of(buttonMatrix_.begin(), buttonMatrix_.end(), nonZero)
+        || std::any_of(keyMatrix_.begin(), keyMatrix_.end(), nonZero);
+}
+
 void PSS480Board::setKeyDown(int midiNote, bool down) {
     // Bank 3 $47D6 matrix: row = (96 - note) / 6, col = (96 - note) % 6 for notes 31..96 (PSS-480 = 36..84)
     if (midiNote < 31 || midiNote > 96) return;
