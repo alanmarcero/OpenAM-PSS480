@@ -11,6 +11,9 @@
 #include <functional>
 #include <numeric>
 #include <sstream>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 namespace {
 
@@ -203,7 +206,16 @@ void OpenPSS480AudioProcessor::timerCallback() {
     mix(static_cast<uint32_t>(t.tempoBpm));
     mix(static_cast<uint32_t>(t.synthParam));
     mix(t.stereoSymphonic ? 1u : 0u);
-    for (uint8_t l : t.latches) mix(l);
+    mix(static_cast<uint32_t>(t.latches[10] & 0x3Fu));
+    size_t vbIdx = 0;
+    while (vbIdx < t.activeVoiceBytes.size()) {
+        mix(t.activeVoiceBytes[vbIdx]);
+        ++vbIdx;
+    }
+    if (lastUndoHash_ == 0) {
+        lastUndoHash_ = h;
+        return;
+    }
     if (h == lastUndoHash_)
         return;
     const auto blk = capturePatchStateBlock(true);
@@ -289,6 +301,7 @@ void OpenPSS480AudioProcessor::warmBootLocked(bool preserveSram) {
     }
     // Clone post-boot board 0 into board 1 so startup cost stays 1x and initial state matches exactly.
     secondary_->board = board_;
+    secondary_->board.syncFastMemory();
     clearBoardRoutingLocked();
     currentVoiceAtomic_.store(std::clamp(board_.currentVoiceNumber(), 0, 99), std::memory_order_relaxed);
 }
@@ -308,6 +321,7 @@ void OpenPSS480AudioProcessor::publishTelemetryLocked() {
 
     t.latches = board_.displayLatches();
     t.pitchWheelAdc = board_.pitchWheel();
+    std::memcpy(t.activeVoiceBytes.data(), board_.sram().data() + 0x0620, t.activeVoiceBytes.size());
     t.voiceNumber = board_.currentVoiceNumber();
     t.rhythmNumber = board_.currentRhythmNumber();
     t.tempoBpm = board_.currentTempoBpm();
@@ -1033,8 +1047,22 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         return;
     }
 
-    // On a lock miss, keep the events for the next block so a note-off is never lost.
+    // On a lock miss after bounded pause-spin, keep the events for the next block so a note-off is never lost.
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    int retry = 0;
+    while (!lock.owns_lock() && retry < 8) {
+        int spin = 0;
+        while (spin < 64) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+            _mm_pause();
+#elif defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+            ++spin;
+        }
+        (void)lock.try_lock();
+        ++retry;
+    }
     if (!lock.owns_lock()) {
         for (const auto metadata : midiMessages)
             deferredMidi_.addEvent(metadata.data, metadata.numBytes, 0);
@@ -1442,17 +1470,22 @@ void OpenPSS480AudioProcessor::getStateInformation(juce::MemoryBlock& destData) 
     root.setProperty("version", 2, nullptr);
     root.addChild(apvts.copyState(), -1, nullptr);
 
-    std::vector<uint8_t> sram, liveEdit;
+    std::vector<uint8_t> sram(pss480::PSS480Board::kSramSize);
+    std::vector<uint8_t> liveEdit(pss480::PSS480Board::kLiveEditSize);
+    juce::String pgmPathCopy;
+    juce::String wavePathCopy;
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
-        sram = board_.saveSramState();
-        liveEdit = board_.saveLiveEditState();
-        root.setProperty("pgmPath", pgmPath_, nullptr);
-        root.setProperty("wavePath", wavePath_, nullptr);
-        root.setProperty("voice", currentVoiceAtomic_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
+        std::memcpy(sram.data(), board_.sram().data(), sram.size());
+        board_.copyLiveEditState(liveEdit.data());
+        pgmPathCopy = pgmPath_;
+        wavePathCopy = wavePath_;
     }
+    root.setProperty("pgmPath", pgmPathCopy, nullptr);
+    root.setProperty("wavePath", wavePathCopy, nullptr);
+    root.setProperty("voice", currentVoiceAtomic_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
     root.setProperty("sramB64", juce::Base64::toBase64(sram.data(), sram.size()), nullptr);
     root.setProperty("liveEditB64", juce::Base64::toBase64(liveEdit.data(), liveEdit.size()), nullptr);
     midiCc_.writeState(root);
@@ -1942,14 +1975,14 @@ bool OpenPSS480AudioProcessor::deleteUserPatchBank(const juce::String& bankId) {
 }
 
 juce::MemoryBlock OpenPSS480AudioProcessor::capturePatchStateBlock(bool tryLock) {
-    std::vector<uint8_t> live;
+    std::vector<uint8_t> live(pss480::PSS480Board::kLiveEditSize);
     {
         std::unique_lock<std::mutex> lock(boardMutex_, std::defer_lock);
         if (tryLock && !lock.try_lock())
             return {};
         if (!tryLock)
             lock.lock();
-        live = board_.saveLiveEditState();
+        board_.copyLiveEditState(live.data());
     }
     juce::ValueTree t("PSS480Patch");
     t.addChild(apvts.copyState(), -1, nullptr);

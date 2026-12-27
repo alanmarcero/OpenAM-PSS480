@@ -24,9 +24,11 @@ public:
     static constexpr size_t kPgmRomSize  = 262144; // 256 KB (uPD23C2001C, XE418C00)
     static constexpr size_t kWaveRomSize = 131072; // 128 KB (uPD23C1000C, XE402A0)
     static constexpr size_t kSramSize    = 8192;   // 8 KB external battery-backed SRAM ($2000-$3FFF)
+    static constexpr size_t kLiveEditSize = kSramSize + 512 + 12 + 3;
     static constexpr int    kCpuCyclesPerFmSample = 24; // 1.375 MHz CPU / 57,291.6667 Hz FM (XTAL/4 vs XTAL/96)
 
     PSS480Board();
+    void syncFastMemory() noexcept;
 
     // Load Program ROM (256 KB) and optional/standard Wave ROM (128 KB)
     bool loadProgramRom(const uint8_t* data, size_t size);
@@ -137,6 +139,7 @@ public:
     std::vector<uint8_t> saveSramState() const;
     bool loadSramState(const uint8_t* data, size_t size);
     std::vector<uint8_t> saveLiveEditState() const;
+    void copyLiveEditState(uint8_t* dst) const noexcept;
     bool loadLiveEditState(const uint8_t* data, size_t size);
 
     // Unmapped I/O tracking (for hardware verification & bug hunt)

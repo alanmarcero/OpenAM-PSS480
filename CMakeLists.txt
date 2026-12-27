@@ -39,6 +39,9 @@ if(MSVC)
 else()
     target_compile_options(pss480_core PRIVATE -O3 -Wall -Wextra)
 endif()
+if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(pss480_core PRIVATE /O2 /clang:-O3)
+endif()
 
 # Headless CPU + real-ROM hardware unit & verification test runner
 option(PSS480_BUILD_TESTS "Build 65C02 CPU and PSS-480 hardware verification tests" ON)
@@ -123,6 +126,10 @@ if(PSS480_BUILD_PLUGIN)
         PUBLIC
             juce::juce_recommended_config_flags)
 
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(OpenPSS480 PUBLIC /O2 /clang:-O3)
+    endif()
+
     openam_configure_audio_drivers(OpenPSS480)
     openam_attach_low_latency_standalone(OpenPSS480 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
     openam_add_clap_target(OpenPSS480 "com.alanmarcero.openampss480" instrument synthesizer polyphonic stereo)
@@ -150,6 +157,9 @@ if(PSS480_BUILD_PLUGIN)
             juce::juce_audio_processors
             juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(OpenPSS480Shot PRIVATE /O2 /clang:-O3)
+        endif()
         if(MSVC)
             target_link_options(OpenPSS480Shot PRIVATE /STACK:16777216)
         endif()

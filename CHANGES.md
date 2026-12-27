@@ -1,5 +1,8 @@
 # OpenAM-PSS480 changes
 
+## 1.2.12
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `65C02` direct zero-page/stack/SRAM/banked-ROM fast-memory paths across both boards, and excluded blinking rhythm LEDs from the UI state hash so 30 Hz editor ticks do not lock `boardMutex_` on every beat.
+
 ## 1.2.11
 - Added the plugin version (`v1.2.11`) to the bottom-right corner of `HoverInfoBar`, clear of hover readouts and the window resize grip.
 

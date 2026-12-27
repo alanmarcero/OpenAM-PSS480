@@ -104,6 +104,7 @@ public:
         float pitchWheel = 0.0f;
         float modWheel = 0.0f;
         uint8_t pitchWheelAdc = 0x40;
+        std::array<uint8_t, 32> activeVoiceBytes{};
         std::array<pss480::YM3420Fm::VoiceTelemetry, kTotalFmVoices> fmVoices{};
         std::array<float, 256> scope{};
         std::array<bool, 49> activeKeys{};

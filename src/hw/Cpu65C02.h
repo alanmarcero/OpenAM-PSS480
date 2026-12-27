@@ -26,6 +26,16 @@ public:
     };
 
     Cpu65C02() = default;
+    Cpu65C02(const Cpu65C02& other) noexcept;
+    Cpu65C02& operator=(const Cpu65C02& other) noexcept;
+
+    void setFastMemory(uint8_t* lowRam0000, uint8_t* sram2000,
+                       const uint8_t* bankRom4000, const uint8_t* fixedRom8000) noexcept {
+        fastLowRam_ = lowRam0000;
+        fastSram2000_ = sram2000;
+        fastBank4000_ = bankRom4000;
+        fastRom8000_ = fixedRom8000;
+    }
 
     void reset(Bus65C02& bus);
 
@@ -62,34 +72,64 @@ private:
     uint64_t illegalOpCount_ = 0;
     uint16_t lastIllegalPc_ = 0;
     uint8_t lastIllegalOp_ = 0;
+    uint8_t* fastLowRam_ = nullptr;
+    uint8_t* fastSram2000_ = nullptr;
+    const uint8_t* fastBank4000_ = nullptr;
+    const uint8_t* fastRom8000_ = nullptr;
+
+    inline uint8_t memRead(Bus65C02& bus, uint16_t addr) const {
+        if (addr >= 0x8000 && fastRom8000_ != nullptr)
+            return fastRom8000_[addr - 0x8000];
+        if (addr < 0x0200 && fastLowRam_ != nullptr)
+            return fastLowRam_[addr];
+        if (addr >= 0x4000 && addr < 0x8000 && fastBank4000_ != nullptr)
+            return fastBank4000_[addr - 0x4000];
+        if (addr >= 0x2000 && addr < 0x4000 && fastSram2000_ != nullptr)
+            return fastSram2000_[addr - 0x2000];
+        return bus.read(addr);
+    }
+
+    inline void memWrite(Bus65C02& bus, uint16_t addr, uint8_t val) const {
+        if (addr < 0x0200 && fastLowRam_ != nullptr) {
+            fastLowRam_[addr] = val;
+            return;
+        }
+        if (addr >= 0x2000 && addr < 0x4000 && fastSram2000_ != nullptr) {
+            fastSram2000_[addr - 0x2000] = val;
+            return;
+        }
+        if (addr >= 0x4000 && fastRom8000_ != nullptr)
+            return;
+        bus.write(addr, val);
+    }
 
     inline void setZN(uint8_t v) {
         P = static_cast<uint8_t>((P & ~(FLAG_Z | FLAG_N)) | (v == 0 ? FLAG_Z : 0) | (v & FLAG_N));
     }
 
-    inline uint8_t fetch(Bus65C02& bus) { return bus.read(PC++); }
+    inline uint8_t fetch(Bus65C02& bus) { return memRead(bus, PC++); }
     inline uint16_t fetch16(Bus65C02& bus) {
         uint8_t lo = fetch(bus);
         uint8_t hi = fetch(bus);
         return static_cast<uint16_t>(lo | (uint16_t(hi) << 8));
     }
     inline uint16_t read16(Bus65C02& bus, uint16_t addr) {
-        uint8_t lo = bus.read(addr);
-        uint8_t hi = bus.read(static_cast<uint16_t>(addr + 1));
+        uint8_t lo = memRead(bus, addr);
+        uint8_t hi = memRead(bus, static_cast<uint16_t>(addr + 1));
         return static_cast<uint16_t>(lo | (uint16_t(hi) << 8));
     }
     inline uint16_t read16Zp(Bus65C02& bus, uint8_t zp) {
-        uint8_t lo = bus.read(zp);
-        uint8_t hi = bus.read(static_cast<uint8_t>(zp + 1));
+        uint8_t lo = memRead(bus, zp);
+        uint8_t hi = memRead(bus, static_cast<uint8_t>(zp + 1));
         return static_cast<uint16_t>(lo | (uint16_t(hi) << 8));
     }
     inline void push(Bus65C02& bus, uint8_t v) {
-        bus.write(static_cast<uint16_t>(0x0100 | S), v);
+        memWrite(bus, static_cast<uint16_t>(0x0100 | S), v);
         --S;
     }
     inline uint8_t pull(Bus65C02& bus) {
         ++S;
-        return bus.read(static_cast<uint16_t>(0x0100 | S));
+        return memRead(bus, static_cast<uint16_t>(0x0100 | S));
     }
 
     void doAdc(uint8_t val);

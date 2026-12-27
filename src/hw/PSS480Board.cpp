@@ -25,6 +25,16 @@ PSS480Board::PSS480Board() {
     reset(false);
 }
 
+void PSS480Board::syncFastMemory() noexcept {
+    if (pgmRom_.size() < kPgmRomSize) {
+        cpu_.setFastMemory(internalRam_.data(), sram_.data(), nullptr, nullptr);
+        return;
+    }
+    const uint8_t* romBase = pgmRom_.data();
+    const size_t bankOff = static_cast<size_t>(romBank_ & 0x0Fu) << 14;
+    cpu_.setFastMemory(internalRam_.data(), sram_.data(), romBase + bankOff, romBase);
+}
+
 bool PSS480Board::loadProgramRom(const uint8_t* data, size_t size) {
     if (!data || size != kPgmRomSize) return false;
     // Basic sanity check: valid 65C02 vectors at 0x7FFA..0x7FFF (RESET in $C000..$FFFF)
@@ -32,6 +42,7 @@ bool PSS480Board::loadProgramRom(const uint8_t* data, size_t size) {
     if (resetVec < 0x8000 || resetVec == 0xFFFF) return false;
     pgmRom_.assign(data, data + size);
     pgmRomLoaded_ = true;
+    syncFastMemory();
     return true;
 }
 
@@ -104,6 +115,7 @@ void PSS480Board::reset(bool preserveSram) {
     nativeSampleCount_ = 0;
     cpuCycleDebt_ = 0;
     ioStats_ = IoStats{};
+    syncFastMemory();
 
     if (pgmRomLoaded_) {
         cpu_.reset(*this);
@@ -301,6 +313,7 @@ void PSS480Board::write(uint16_t addr, uint8_t value) {
     if (addr >= 0x1800 && addr < 0x1820) {
         if (addr == 0x1800) {
             romBank_ = value & 0x0F;
+            syncFastMemory();
             return;
         }
         if (addr == 0x1801) { btnScanLo_ = value; return; }
@@ -654,16 +667,21 @@ bool PSS480Board::loadSramState(const uint8_t* data, size_t size) {
 }
 
 std::vector<uint8_t> PSS480Board::saveLiveEditState() const {
-    // 8192B SRAM + 512B internal RAM + 12B displayLatches + 1B port31B + 1B romBank + 1B pitchWheel = 8719 bytes
-    std::vector<uint8_t> out;
-    out.reserve(kSramSize + internalRam_.size() + displayLatches_.size() + 3);
-    out.insert(out.end(), sram_.begin(), sram_.end());
-    out.insert(out.end(), internalRam_.begin(), internalRam_.end());
-    out.insert(out.end(), displayLatches_.begin(), displayLatches_.end());
-    out.push_back(port31B_);
-    out.push_back(romBank_);
-    out.push_back(pitchWheel_);
+    std::vector<uint8_t> out(kLiveEditSize);
+    copyLiveEditState(out.data());
     return out;
+}
+
+void PSS480Board::copyLiveEditState(uint8_t* dst) const noexcept {
+    if (dst == nullptr)
+        return;
+    size_t off = 0;
+    std::memcpy(dst + off, sram_.data(), kSramSize); off += kSramSize;
+    std::memcpy(dst + off, internalRam_.data(), internalRam_.size()); off += internalRam_.size();
+    std::memcpy(dst + off, displayLatches_.data(), displayLatches_.size()); off += displayLatches_.size();
+    dst[off++] = port31B_;
+    dst[off++] = romBank_;
+    dst[off++] = pitchWheel_;
 }
 
 bool PSS480Board::loadLiveEditState(const uint8_t* data, size_t size) {
@@ -676,6 +694,7 @@ bool PSS480Board::loadLiveEditState(const uint8_t* data, size_t size) {
     port31B_ = data[off++];
     romBank_ = data[off++] & 0x0F;
     pitchWheel_ = data[off++] & 0x7F;
+    syncFastMemory();
     return true;
 }
 
