@@ -298,6 +298,39 @@ int runUiAndWheelSelfTests() {
         }
     }
 
+    // 4b. Verify HoverInfoBar defaults to v<version> and renders it when non-empty
+    {
+        suite::HoverInfoBar versionBar;
+        const juce::String expectedVersion = juce::String("v") + JucePlugin_VersionString;
+        if (versionBar.versionText() != expectedVersion) {
+            std::printf("UI TEST FAIL: HoverInfoBar versionText '%s' != '%s'\n",
+                        versionBar.versionText().toRawUTF8(), expectedVersion.toRawUTF8());
+            return 1;
+        }
+        versionBar.setSize(660, suite::HoverInfoBar::kBarHeight);
+        juce::Image imgWithVer(juce::Image::ARGB, versionBar.getWidth(), versionBar.getHeight(), true);
+        {
+            juce::Graphics g(imgWithVer);
+            versionBar.paintEntireComponent(g, false);
+        }
+        versionBar.setVersionText({});
+        juce::Image imgNoVer(juce::Image::ARGB, versionBar.getWidth(), versionBar.getHeight(), true);
+        {
+            juce::Graphics g(imgNoVer);
+            versionBar.paintEntireComponent(g, false);
+        }
+        juce::MemoryBlock pngWithVer, pngNoVer;
+        juce::MemoryOutputStream mosWithVer(pngWithVer, false);
+        juce::MemoryOutputStream mosNoVer(pngNoVer, false);
+        juce::PNGImageFormat pngFmt;
+        pngFmt.writeImageToStream(imgWithVer, mosWithVer);
+        pngFmt.writeImageToStream(imgNoVer, mosNoVer);
+        if (versionBar.versionText().isNotEmpty() || pngWithVer == pngNoVer) {
+            std::printf("UI TEST FAIL: HoverInfoBar version text did not affect rendered output\n");
+            return 1;
+        }
+    }
+
     // 5. Verify mouse interaction invariants, async PopupMenu dismissal, and editor teardown safety
     {
         auto makeMouseEvent = [](pss480ui::PSS480Panel& target, juce::Point<float> pos) {

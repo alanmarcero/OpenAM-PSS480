@@ -500,6 +500,16 @@ public:
         repaint();
     }
 
+    void setVersionText(const juce::String &version)
+    {
+        if (versionText_ == version)
+            return;
+        versionText_ = version;
+        repaint();
+    }
+
+    const juce::String &versionText() const { return versionText_; }
+
     void setInfo(const juce::String &paramName, const juce::String &formattedValue,
                  int ccNum, bool locked, bool learning, const juce::String &description)
     {
@@ -530,6 +540,14 @@ public:
 
         auto r = b.reduced(8, 1);
         g.setFont(juce::FontOptions(11.5f));
+        if (versionText_.isNotEmpty()) {
+            r.removeFromRight(18);
+            const int verW = std::max(44, juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), versionText_) + 6);
+            const auto verRect = r.removeFromRight(verW);
+            r.removeFromRight(8);
+            g.setColour(theme_.ink.withAlpha(0.72f));
+            g.drawText(versionText_, verRect, juce::Justification::centredRight, false);
+        }
         if (name_.isNotEmpty()) {
             g.setColour(theme_.ink);
             g.drawText(name_, r.removeFromLeft(160), juce::Justification::centredLeft, true);
@@ -556,6 +574,11 @@ private:
     juce::String name_;
     juce::String value_;
     juce::String desc_{"Hover any control for live value, MIDI CC, and help. Right-click or Alt-click for Lock / CC / Value."};
+    juce::String versionText_{
+#ifdef JucePlugin_VersionString
+        "v" JucePlugin_VersionString
+#endif
+    };
     int cc_ = -1;
     bool locked_ = false;
     bool learning_ = false;

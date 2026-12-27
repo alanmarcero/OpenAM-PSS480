@@ -1,5 +1,8 @@
 # OpenAM-PSS480 changes
 
+## 1.2.11
+- Added the plugin version (`v1.2.11`) to the bottom-right corner of `HoverInfoBar`, clear of hover readouts and the window resize grip.
+
 ## 1.2.10
 - Raised FM polyphony to 24 voices by stacking a second on-demand `PSS480Board` (2x12 YM3420 FM voices) enabled by default, with per-channel least-busy / round-robin Note On routing, exact `(channel, note)` Note Off ownership, control/voice/SysEx/effect mirroring, and idle CPU gating so single-voice output and idle CPU match a single board.
 - Updated the front-panel FM polyphony bar and FM editor overlay to display all 24 voices (2x12), and excluded `python` / `python3*` / `pythonw` helper processes from `LastSessionState` persistence.
