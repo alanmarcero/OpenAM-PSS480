@@ -4,7 +4,7 @@ Hardware-level emulator of the 1988 PSS-480 and PSS-580 Music Station, packaged 
 
 ![OpenAM-PSS480 front panel running Voice 00 Synth Brass with Stereo Symphonic](docs/screenshots/preview.png)
 
-[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
 ## Bring your own ROM
 
