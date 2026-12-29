@@ -84,4 +84,4 @@ Outputs are written under `build/OpenPSS480_artefacts/Release/` (`VST3/OpenAM-PS
 
 ## License
 
-Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Bundled UI fonts under `fonts/` are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
