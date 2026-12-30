@@ -1562,6 +1562,76 @@ int runUiAndWheelSelfTests() {
         std::printf("  24-voice 2-board routing & idle gating OK (1+0 -> 12+12 -> 12+0 idle -> 0+0).\n");
     }
 
+    // 6r. Interactive MIDI Learn: arm, ignore CC 120/121/123, capture CC 64 even with sustainInverted,
+    //     capture normal CC with immediate apply, flushHostNotification, unlearn, and banner + Esc cancel.
+    {
+        auto* fmParam = proc.apvts.getParameter("fmMix");
+        if (fmParam != nullptr)
+            fmParam->setValueNotifyingHost(fmParam->convertTo0to1(0.60f));
+        auto savedExt = proc.getExtendedSettings();
+        auto invExt = savedExt;
+        invExt.rt.sustainInverted = true;
+        proc.applyExtendedSettings(invExt);
+
+        std::unique_ptr<OpenPSS480AudioProcessorEditor> edLearn(
+            static_cast<OpenPSS480AudioProcessorEditor*>(proc.createEditor()));
+        const int baseChildren = edLearn->getNumChildComponents();
+        proc.midiCc().startLearn("fmMix", edLearn.get());
+        const bool armedOk = proc.midiCc().isLearning("fmMix")
+                             && fmParam != nullptr
+                             && proc.midiCc().learningDisplayName() == fmParam->getName(64)
+                             && edLearn->getNumChildComponents() == baseChildren + 1;
+
+        juce::MidiBuffer modeMsgs;
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 1);
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 2);
+        proc.processBlock(buf, modeMsgs);
+        const bool ignoredModeMsgs = proc.midiCc().isLearning("fmMix")
+                                     && proc.midiCc().assignment("fmMix") == -1;
+
+        juce::MidiBuffer learnCc64;
+        learnCc64.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+        proc.processBlock(buf, learnCc64);
+        const bool learnedCc64 = !proc.midiCc().isLearning()
+                                 && proc.midiCc().assignment("fmMix") == 64
+                                 && proc.midiCc().hasMapping(64)
+                                 && proc.midiCc().valueFor("fmMix") < 0.05f
+                                 && proc.midiCc().flushHostNotification()
+                                 && !proc.midiCc().flushHostNotification();
+
+        proc.midiCc().startLearn("fmMix", edLearn.get());
+        juce::MidiBuffer learnCc102;
+        learnCc102.addEvent(juce::MidiMessage::controllerEvent(1, 102, 127), 0);
+        proc.processBlock(buf, learnCc102);
+        const bool learnedCc102 = !proc.midiCc().isLearning()
+                                  && proc.midiCc().assignment("fmMix") == 102
+                                  && proc.midiCc().hasMapping(102)
+                                  && proc.midiCc().valueFor("fmMix") > 1.45f
+                                  && proc.midiCc().flushHostNotification()
+                                  && !proc.midiCc().hasMapping(64);
+
+        proc.midiCc().assignCc("fmMix", -1);
+        const bool unlearnedOk = proc.midiCc().assignment("fmMix") == -1
+                                 && !proc.midiCc().hasMapping(102)
+                                 && std::fabs(proc.midiCc().valueFor("fmMix") - 0.60f) < 0.02f;
+
+        proc.midiCc().startLearn("fmMix", edLearn.get());
+        const bool escHandled = edLearn->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        const bool cancelledOk = escHandled
+                                 && !proc.midiCc().isLearning()
+                                 && edLearn->getNumChildComponents() == baseChildren;
+
+        proc.applyExtendedSettings(savedExt);
+        proc.midiCc().resetParamToDefault("fmMix");
+        if (!armedOk || !ignoredModeMsgs || !learnedCc64 || !learnedCc102 || !unlearnedOk || !cancelledOk) {
+            std::printf("UI TEST FAIL: MIDI Learn check failed (arm=%d mode=%d cc64=%d cc102=%d unlearn=%d esc=%d)\n",
+                        static_cast<int>(armedOk), static_cast<int>(ignoredModeMsgs), static_cast<int>(learnedCc64),
+                        static_cast<int>(learnedCc102), static_cast<int>(unlearnedOk), static_cast<int>(cancelledOk));
+            return 1;
+        }
+    }
+
     std::printf("UI & Wheel Self-Tests + Phase 0-3 Suite Checks OK.\n");
     return 0;
 }

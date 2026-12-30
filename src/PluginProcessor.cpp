@@ -1225,6 +1225,21 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 sendControlToSecondaryLocked(raw, static_cast<size_t>(sz));
                 return;
             }
+            if (midiCc_.applyCc(cc, val)) {
+                const float masterGainNow = MidiCcMapping::valueForEntry(ccMasterGain_);
+                const float fmMixNow = MidiCcMapping::valueForEntry(ccFmMix_);
+                const float drumMixNow = MidiCcMapping::valueForEntry(ccDrumMix_);
+                const bool analogFilterNow = MidiCcMapping::valueForEntry(ccAnalogFilter_) >= 0.5f;
+                board_.setMasterGain(masterGainNow);
+                board_.setFmMix(fmMixNow);
+                board_.setDrumMix(drumMixNow);
+                board_.setAnalogFilterEnabled(analogFilterNow);
+                secondary_->board.setMasterGain(masterGainNow);
+                secondary_->board.setFmMix(fmMixNow);
+                secondary_->board.setDrumMix(drumMixNow);
+                secondary_->board.setAnalogFilterEnabled(analogFilterNow);
+                return;
+            }
             if (cc == 64 && rt.sustainInverted) {
                 const uint8_t invVal = static_cast<uint8_t>(127 - val);
                 sustainDown_[raw[0] & 0x0Fu] = invVal >= 64u;
@@ -1233,7 +1248,6 @@ void OpenPSS480AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 sendControlToSecondaryLocked(inv, 3);
                 return;
             }
-            if (midiCc_.applyCc(cc, val)) return;
             if (cc == 1) {
                 modWheelNorm_.store(std::clamp(static_cast<float>(val) / 127.0f, 0.0f, 1.0f), std::memory_order_relaxed);
                 // The mod wheel gate at the start of a later block sends the latest value.

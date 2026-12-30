@@ -1,5 +1,9 @@
 # OpenAM-PSS480 changes
 
+## 1.2.13
+- Add top-level MIDI Learn / MIDI Unlearn items to every parameter right-click menu, an in-editor MIDI Learn status and confirmation banner (Esc or click to cancel), and friendly parameter names in the hover info bar while learning.
+- Route MIDI Learn and mapped CCs ahead of inverted Sustain (CC 64) with immediate parameter application while ignoring Channel Mode Messages (CC 120-127) during MIDI Learn.
+
 ## 1.2.12
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `65C02` direct zero-page/stack/SRAM/banked-ROM fast-memory paths across both boards, and excluded blinking rhythm LEDs from the UI state hash so 30 Hz editor ticks do not lock `boardMutex_` on every beat.
 

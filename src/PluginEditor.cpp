@@ -186,8 +186,16 @@ OpenPSS480AudioProcessorEditor::OpenPSS480AudioProcessorEditor(OpenPSS480AudioPr
     addAndMakeVisible(hoverBar_);
 
     panel_.onHoverInfo = [this](const juce::String& n, const juce::String& v, int cc, bool lck, bool lrn, const juce::String& d) {
-        if (n.isEmpty()) hoverBar_.clearInfo();
-        else             hoverBar_.setInfo(n, v, cc, lck, lrn, d);
+        if (processor_.midiCc().isLearning()) {
+            hoverBar_.setInfo(processor_.midiCc().learningDisplayName(), "", -1, false, true,
+                              "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+            return;
+        }
+        if (n.isEmpty()) {
+            hoverBar_.clearInfo();
+            return;
+        }
+        hoverBar_.setInfo(n, v, cc, lck, lrn, d);
     };
 
     suite::SuiteToolbar::Callbacks cb;
@@ -545,6 +553,15 @@ void OpenPSS480AudioProcessorEditor::toggleFmEditorOverlay() {
 
 void OpenPSS480AudioProcessorEditor::timerCallback() {
     panel_.refreshTelemetry();
+    if (processor_.midiCc().isLearning()) {
+        hoverBar_.setInfo(processor_.midiCc().learningDisplayName(), "", -1, false, true,
+                          "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+        wasLearning_ = true;
+    }
+    if (!processor_.midiCc().isLearning() && wasLearning_) {
+        wasLearning_ = false;
+        hoverBar_.clearInfo();
+    }
     const auto t = panel_.isPreviewTelemetryActive() ? panel_.activeTelemetry() : processor_.getTelemetry();
     if (fmOverlay_) fmOverlay_->refreshFromTelemetry(t);
 
@@ -676,6 +693,7 @@ bool OpenPSS480AudioProcessorEditor::keyPressed(const juce::KeyPress& key) {
     const bool textInputActive =
         dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
+        if (processor_.midiCc().isLearning()) { processor_.midiCc().cancelLearn(); return true; }
         if (patchBrowser_) { setBrowserOverlayVisible(false); return true; }
         if (settingsDialog_) { setSettingsOverlayVisible(false); return true; }
         if (fmOverlay_) { setFmEditorOverlayVisible(false); return true; }

@@ -85,6 +85,7 @@ private:
     suite::UiTheme uiTheme_ = suite::UiTheme::Original;
     bool qwertyEnabled_ = false;
     bool showHoverBar_ = true;
+    bool wasLearning_ = false;
     bool dragHover_ = false;
     bool auditionActive_ = false;
     int qwertyOctaveOffset_ = 0;
